@@ -8,6 +8,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-04",
+    items: [{
+      ja: "3Dの中を、人の目の高さで歩いて見られるようにしました（3Dの上の「歩く」）。ドラッグで見回し、床を押すとそこへ歩きます。WASD・矢印キーでも歩けます。壁は通り抜けず、ドアの所は通れます。目の高さ（床に座る〜天井の近く）と画角を変えられ、2Dには歩いている所と見ている向きが出ます（ドラッグでも動かせます）。Esc で前の視点に戻ります",
+      en: "You can now walk through the 3D view at eye level (Walk, above the 3D view). Drag to look around and press the floor to walk there, or use WASD or the arrow keys. Walls stop you, and doorways let you through. You can change the eye height (from sitting on the floor to near the ceiling) and the field of view, and the 2D plan shows where you are and which way you face (you can drag it too). Esc returns to the previous view",
+    }, {
+      ja: "画面の見た目をすっきりさせました。ボタンや欄の角の丸み、すりガラスのぼかし、ふわっとした影をやめ、角の立った線で分けます",
+      en: "Cleaner look: buttons and panels now have square corners, with no frosted-glass blur or soft shadows, and are set apart by plain lines",
+    }],
+  },
+  {
     date: "2026-11-24",
     items: [{
       ja: "自動保存できなかったとき（ブラウザに保存できる量を超えたなど）は、画面の上にお知らせを出し、そこから間取りを書き出せるようにしました。前は上の小さな文字が変わるだけで、狭い画面では見えませんでした",

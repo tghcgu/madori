@@ -27,6 +27,7 @@ Claude Code はこのファイルを毎回最初に読む。詳しい引き継�
 6. **更新履歴を書く**: 使う人に見える変更は、同じコミットで `src/changelog.ts`（`ja` と `en`、新しい日付を先頭）に足し、`npm run changelog` で README の「## 更新履歴」「## Changelog」をそろえる（`tests/changelog.test.mjs` が食い違いを見つける）。取りやめた機能は載せない。
 7. **メールアドレスを出さない**: サイトに連絡用のメールアドレスを載せない（問い合わせは Google フォーム）。個人のメールアドレスをリポジトリに書かない。
 8. **消さないファイル**: `public/google6e6567f2912f5067.html` と `public/_redirects`（Google Search Console の確認用）。
+9. **見た目をAIっぽくしない**: ボタンや欄の角を丸めない（`border-radius` は 0。まるい印だけ 50%）。すりガラスのぼかし（`backdrop-filter`）と、ふわっとした大きな影を使わない。分けるのは線と面の色で（2026-12-04 にユーザーから）。
 
 ## コマンド
 
@@ -36,7 +37,7 @@ Claude Code はこのファイルを毎回最初に読む。詳しい引き継�
 | `npx playwright install chromium` | E2E・見比べ用のブラウザ。Windows は入っている Edge を使うので不要（ほかのOSだけ。`E2E_BROWSER_CHANNEL` で変えられる） |
 | `npm run dev` | 開発用サーバー（http://127.0.0.1:5173/） |
 | `npm test` | 単体テスト（Node の `--experimental-strip-types` で `src/*.ts` をそのまま読む） |
-| `npm run test:e2e` | 画面を動かすテスト（約12分。いまは `PASS:` の行が71本。`--ui-extras-only`・`--room-tools-only`・`--extras-only`・`--languages-only`・`--free-shapes-only`・`--wall-styles-only`・`--map-tools-only`・`--three-style-only`・`--live-three-only`・`--combine-only`・`--double-press-only`・`--roof-color-only`・`--doors-only`・`--floor-order-only` などで一部だけも走らせられる） |
+| `npm run test:e2e` | 画面を動かすテスト（約12分。いまは `PASS:` の行が72本。`--ui-extras-only`・`--walk-only`・`--room-tools-only`・`--extras-only`・`--languages-only`・`--free-shapes-only`・`--wall-styles-only`・`--map-tools-only`・`--three-style-only`・`--live-three-only`・`--combine-only`・`--double-press-only`・`--roof-color-only`・`--doors-only`・`--floor-order-only` などで一部だけも走らせられる） |
 | `npm run test:visual` | 3Dの家具の一覧画像（`.codex/furniture-quality/`） |
 | `npm run build` | 型チェック → ビルド → `/plan/` を作る |
 | `npm run compare -- [種類,…]` | 2Dの記号と3Dの真上図の見比べ画像（`.codex/compare/`） |
@@ -50,6 +51,7 @@ Claude Code はこのファイルを毎回最初に読む。詳しい引き継�
 - `src/` のコードはテストが Node でそのまま読むので、`enum`・`namespace`・コンストラクタ引数のプロパティなど、型を消すだけで動かない書き方はしない。テストが読むファイル（`main.ts` 以外）は、読み込んだだけで DOM を触らない（`document` などを使うのは関数の中だけ）。
 - 2Dは全体で1つの `ctx` に描く。オフスクリーンの描画や2Dの絵柄（`src/plan-style.ts`）は `ctx` を差し替えて描く。
 - テンプレートを足すときは `src/templates.ts`（`TEMPLATE_GROUPS` に並べ、`BUILDERS` に作り方を足す）。壁・ドア・家具の置き方と、部屋の名前が家具に隠れないかは `tests/templates.test.mjs` が確かめる。
+- `vite` を使う物（`npm run dev`・E2E・`.codex` の台本）は、作業の場所を大文字の `C:`（`cd "C:/Users/…/madori-main"`）にしてから動かす。小文字の `c:` のままだと「No matching HTML proxy module found」のエラーでアプリが動かない。
 - E2E は、テスト用の Vite プラグインで `window.__editorTest` を `main.ts` の後ろに足して中を調べる（`tests/editor.mjs` の先頭）。
 - コードのコメントは日本語。コミットメッセージは英語（`git log` に合わせる）。
 - `.codex/` は作業用（git に入らない）。大事な物はここに置かない。

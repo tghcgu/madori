@@ -30,6 +30,7 @@ import { verifyUiExtras } from './ui-extras-editor.mjs';
 import { verifyFloorOrder } from './floor-order-editor.mjs';
 import { verifyRecoveredBackup, verifySaveFailure } from './recovery-editor.mjs';
 import { verifyRotatedHits } from './rotation-editor.mjs';
+import { verifyWalk } from './walk-editor.mjs';
 
 const key = 'madori-quick-3d-plan';
 // 上のバーの新しいお知らせ（index.html の #newsNote の data-news）。ふだんのテストでは閉じたことにして、間取り専用版のお知らせなどを確かめる
@@ -125,6 +126,8 @@ const server = await createServer({ cacheDir: '.codex/vite-e2e', server: { host:
         return camera.position.toArray();
       },
       cameraPose() { return { position: camera.position.toArray(), target: controls.target.toArray() }; },
+      walk() { return walk ? { x: walk.x, y: walk.y, yaw: walk.yaw, pitch: walk.pitch, floor: walkFloorIndex(), goal: walk.goal, eye: walkEye, fov: walkFov, cameraFov: camera.fov, cameraY: camera.position.y, groundY: walkGroundY() } : null; },
+      setWalk(x, y, yaw, pitch = 0) { if (!walk) return false; walk.x = x; walk.y = y; walk.yaw = yaw; walk.pitch = pitch; walk.goal = null; applyWalkCamera(); return true; },
       pickPoint(x, y) {
         ensureThreeScene();
         setThreeRay({ clientX: x, clientY: y });
@@ -280,6 +283,8 @@ try {
   assert.equal(await page.locator('vite-error-overlay').count(), 0);
   await verifyUiExtras({ open, plan, output });
   if (!process.argv.includes('--ui-extras-only')) {
+  await verifyWalk({ open, output });
+  if (!process.argv.includes('--walk-only')) {
   await verifyFloorOrder({ open });
   await verifyRecoveredBackup({ open, plan });
   await verifySaveFailure({ open, plan });
@@ -1433,7 +1438,7 @@ try {
   await page.waitForFunction(() => Boolean(window.__editorTest));
   assert.equal(await page.evaluate(() => document.documentElement.dataset.edition), 'plan');
   assert.equal(await page.title(), '間取りクイック 間取り専用版');
-  for (const selector of ['.three-pane', '.view-switch', '#roofCategory', '#imageExport3d', '#editionNote', '#planEditionLink']) {
+  for (const selector of ['.three-pane', '.view-switch', '#roofCategory', '#imageExport3d', '#editionNote', '#planEditionLink', '#threeWalkToggle', '#walkBar', '#walkLayer']) {
     assert.equal(await page.locator(selector).isVisible(), false, `${selector} is not in the plan-only edition`);
   }
   assert.equal(await page.locator('#fullEditionLink').isVisible(), true, 'a link back to the full app');
@@ -1878,6 +1883,7 @@ try {
   await page.context().close();
   assert.deepEqual(errors, []);
   console.log('PASS: mobile canvas, layout and no browser errors');
+  }
   }
   }
   }

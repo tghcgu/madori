@@ -88,6 +88,8 @@ PowerShell の実行ポリシーで `npm.ps1` が止められることがある�
 - 公開されないときに見る所:
   - Cloudflare のダッシュボードにあるビルドのログ
   - GitHub の Actions にある「Deploy to GitHub Pages」の結果（`npm test` が失敗すると止まる）
+    - このPCには `gh` がないので、結果はサインインなしの API で見る: `curl -s "https://api.github.com/repos/tghcgu/madori/actions/runs?branch=main&per_page=3"`（失敗の文は `…/check-runs/<ジョブの番号>/annotations`）
+    - 最後の `actions/deploy-pages` だけが「No artifacts named "github-pages" were found」で失敗するのは、一時的なもの（2026-11-24。上げたファイルはあった）。GitHub の画面で「Re-run failed jobs」を押すか、空のコミット（`git commit --allow-empty`）を `develop` → `main` に流して公開し直す（中身は変わらない）
 
 ---
 
@@ -146,6 +148,7 @@ PowerShell の実行ポリシーで `npm.ps1` が止められることがある�
 | `src/brush-area.ts` | ペンで塗った線を、幅のある帯の多角形（穴あり）にする（`brushStroke`）。合わせる・けずる・重なり（polygon-clipping）と、床の輪郭・穴への変換（`floorFromRegion`）。床や池などを「ペンで塗る」「けずる」で使う |
 | `src/free-shapes.ts` | 自由な形（池・花壇・芝生・ラグはなぞって囲んだ形や塗った形で、穴 `holes` も持てる。川・小道・生け垣・石垣・フェンス・竹垣・線路・飛び石はなぞった道すじ）。道すじ（`path`、中心が原点の割合）を、なめらかにして点を減らした輪郭・中心線にし、石や杭・枕木の位置を決める。2D（`drawFreeShape2d`）は太い線（角は丸い）で、3D（`buildFreeShape`）は区切りごとの箱と曲がり角の丸い柱で、同じ帯を作る。3Dは道すじの座標のまま作る（範囲に合わせて伸び縮みしない。`Model.finish` の `exact`） |
 | `src/three-style.ts` | 3Dの絵柄15種類（`THREE_STYLES`）。標準・リアル以外は、色と法線・奥行きを別に描いてから画面全体に効果をかける（`POST_FRAGMENT_SHADER`）。リアルは物の間の暗がり（`AO_FRAGMENT_SHADER`）とトーンマッピング（`REAL_COMPOSITE_FRAGMENT_SHADER`）、材質の名前から木・布・金属などに分けて（`realMaterialKind`）シェーダーに模様と光り方を足す。three.js を読み込まない（テストが読む） |
+| `src/walk.ts` | 3Dを歩いて見る（一人称視点）の決まりと計算。目の高さ（`WALK_EYES`）・画角・歩く速さ・体の半径（`WALK_RADIUS` 25cm）、キーで動く量（`walkStep`）、押した所へ歩く量（`goalStep`）、壁に沿ってすべる量（`slideAlongWall`）、ドラッグで向きを変える量（`lookTurn`）、歩き始める所（`walkStartPoint`: 見ていた所がある部屋の真ん中）と向き（`openYaw`: 目の前が壁なら開けた向きへ）。three.js を読み込まない（テストが読む） |
 | `src/plan-style.ts` | 2Dの絵柄17種類（`PLAN_STYLES`、分類は `PLAN_STYLE_GROUPS`）。描き先を包んで、線・塗り・文字の描き方を変える |
 | `src/templates.ts` | テンプレートの分類（`TEMPLATE_GROUPS`、11の分類に153種類）と、そのうち148種類の間取りのデータ（`BUILDERS`）。部屋を並べると壁を自動で立てる、小さな作り方（`planBuilder`）で書く。住まいの4種類と作例は `main.ts` |
 | `src/surfaces.ts` | 床材22種類（フローリング・畳・大理石・石畳・アスファルト・砂利・水面など）の模様。`surfaceCanvas()` の1枚の模様を2Dと3Dの両方が使い、`surfaceTileCm()` がその模様1枚の大きさ（畳は360cm、モザイクは50cmなど）。端にかかる粒は反対側にも描いて継ぎ目を出さない |
@@ -190,6 +193,7 @@ PowerShell の実行ポリシーで `npm.ps1` が止められることがある�
   - `rebuildThree()` が状態から3Dの場面を作る（床、開口を抜いた壁、建具、家具、屋根）
   - カメラは `OrbitControls`。影と光は「3D」の見出しのあたり
   - 近接時のズーム（2026-10-10）: `change` イベントで注視点が1m未満に近づいたら、カメラの位置・向きを保って視線の1m先へ送る。窓・壁の向こうまで前進でき、ホイールとピンチに共通。`minDistance` を下げるだけでは注視点を越えられない。`tests/camera-editor.mjs` が室内への進入・後退・視点保存を検証する（`node tests/camera-editor.mjs <URL>` で公開版でも確認できる）
+  - 歩いて見る（2026-12-04、`// ---- 3D: 歩いて見る（一人称視点） ----`）: `walk`（`WalkState`。立っている所は2Dの cm、階は `floorId`、歩く前の視点 `orbit` は場面の原点からの位置で持つ）。`startWalk`・`stopWalk`・`applyWalkCamera`（カメラと注視点を目の高さに置き、OrbitControls は `enabled = false` にして `update()` だけ使う）・`stepWalk`（毎コマ `animate3d` から。キー・押した所への道のり・2Dで階を切り替えたら `settleWalk` でその階の部屋の中へ）。壁の当たりは `walkWallHit`（壁と図形の壁のメッシュだけに、ひざと胸の高さで横向きの光線。裏の面と上下を向いた面は数えない）→ `walkCollide`（すべらせる）→ `walkPushOut`（壁から体の半径まで押し戻す）。ドア・窓の所は壁のメッシュに穴があるので通れる。家具は通り抜ける。2Dの印は `#walkLayer`（`syncWalkMarker`、ドラッグで所と向きを変える）。目の高さと画角は `viewState.walk` に覚える（歩いていること自体は覚えない）。歩いている間のキーは `handleWalkKeyDown` がふだんのキー（矢印で家具を動かす・Esc で選択を外す）より先に受け取る
 - **書き出し**
   - JSON
   - 画像は `exportPlanImages()` / `renderPlanImage()`（2D）と `exportThreeImage()`（3D）
@@ -260,7 +264,7 @@ PowerShell の実行ポリシーで `npm.ps1` が止められることがある�
 | `tests/editor.mjs`（E2E） | 実際のブラウザ（Windows では入っている Edge、ほかのOSでは Playwright の Chromium）で操作する。描く・選ぶ・動かす・元に戻す・保存・読み込み・全家具・人の模型・ペン・足跡・破片・絵柄（9種類とメニューの見本）・テンプレート・画像の書き出し・間取り専用版・フォーム・上のバーの幅（390〜1360px）。結果の画像は `.codex/regression/` |
 | `tests/furniture-visual.mjs` | 3Dの家具の一覧画像（`.codex/furniture-quality/`）。目でも見る |
 
-E2E は `PASS: …` の行が出れば、その項目は成功（2026-11-24 の時点で71本）。失敗すると止まって、理由が出る。
+E2E は `PASS: …` の行が出れば、その項目は成功（2026-12-04 の時点で72本）。失敗すると止まって、理由が出る。
 
 ---
 
@@ -346,6 +350,8 @@ E2E は `PASS: …` の行が出れば、その項目は成功（2026-11-24 の�
 - **2026-11-18**: 「変なのないかチェック」で、上の消えたファイルを見つけて戻した。「マージ」で 11-15 の分を本番に出したあと、本番で階のタブのドラッグを試すと、幅の広いタブ（B1F・名前を付けた階）をいちばん端へ動かせなかった（ずらしたタブの真ん中と、ほかのタブの真ん中で比べていて、端まで寄せても端のタブの真ん中を越えられなかった）。進む側の端がほかのタブの真ん中を越えたら入れ替えるようにし、E2E に幅の広いタブを両端へ動かす確かめを足した（前の E2E は、端のタブがたまたま幅の広い名前付きの階だったので通っていた）。
 - **2026-11-23**: 「回転したときに当たり判定が回転しない直せ」で、家具の大きさを変えるつまみ（`boxCorners`。`drawResizeHandles` と `getCornerHit` の両方が使う）を、回したあとの角にした。家具は90°回しても縦横を入れ替えず `rotation` だけを変えるので、前は回した家具ならどれも（90°でも）つまみが回す前の四角の角に出ていた。しかも `hitTest` は選んでいない家具でも角を先に調べるので、回した家具のまわりの何もない所を押すと、その家具をつかんでいた（体の当たりは前から回したあとの形）。回した家具の大きさは `resizeRotatedFurniture` が家具の向きに沿って変え、つかんだ角の向かいの角を動かさない（回していない家具は前のまま、角を間取りの目盛りに合わせる）。`getEntitiesBounds`（全体表示・画像の書き出し）も、家具は `entityBox`（回したあとの形の範囲）にした。E2E は `tests/rotation-editor.mjs`。 同じ日、E2E の絵柄の「壁が地より目立つ」（`tests/editor.mjs`）が鉛筆で1回落ちた。描き方は前と1画素も変わっておらず（直す前と後で同じ画素）、鉛筆の壁は2本の線なので、壁の真ん中の1点だけを見ると線の間のすき間に当たっていた。壁の線のまわり ±3cm でいちばん目立つ所を見るようにした。
 - **2026-11-24**: 「改善点探せ」で、実際に動かして探した（`.codex/i18n-sweep.mjs`: 英・韓・繁中で物を1つずつ選び、メニューを開いて日本語の残りを探す。繁中は漢字が日本語と同じなので、かなだけで見る。`.codex/layout-shots.mjs`・`.codex/tablet-scroll.mjs`: よくある画面の大きさ。`.codex/load-timing.mjs`: 本番の開く速さ。`.codex/console-sweep.mjs`: 操作したときの警告）。直したこと: (1) 訳の型（`src/i18n.ts` の `useDictionary`）は値が1文字以上のときしか当てはまらず、最後の値が空になる文（「23件選択中」のあとの「（固定 2件）」、床ツールの案内のあとのドラッグの説明）は、訳せる所だけ訳した日本語の混じった文になっていた。最後の値だけ空でもよいことにした（完全に一致する訳が先に使われるので「部屋{0}」が「部屋」に当たっても困らない）。(2) 縦並び（`styles.css` の `@media (max-width: 1180px)`）は2Dを420px・3Dを360pxより小さくしなかったので、高さ845pxより低い画面（1024×768、1440×900 を125%表示の 1152×720 など）でページごと縦にはみ出し、3Dの下が切れていた（3Dの上のホイールは3Dの拡大なので、下へ送りにくい）。最低を240px・200pxにした。(3) 自動保存の失敗（`persistState` の catch。容量は Edge で約524万文字。画像を多く取り込むと超える）は、上の小さな文字が変わるだけで、狭い画面ではアプリの名前ごと隠れていた。`#saveFailNotice`（書き出しのボタン付き）を出す。閉じたら次に保存できるまでは出さない。(4) 回した文字の範囲（`entityBox`・`getEntitiesBounds`）を回したあとの形にした（家具は 11-23 に同じことをした）。(5) `public/_headers` で `/assets/*` を1年 immutable にした（Cloudflare Pages の既定は毎回問い合わせ。名前に中身の印が入るので安全。GitHub Pages は読まない）。見つけたが直していないこと: Shift+R（15°）は、部屋・四角い屋根・楕円・まとめて選んだ物では90°回る（部屋は輪郭の点を回せば斜めにできる。楕円は回す角度を持っていない）。Permissions-Policy の警告2つ（Cloudflare が付ける応答ヘッダーの、Edge が知らない項目。害なし）。本番の訪問数の計測（static.cloudflareinsights.com）は、このPCのネットワークでは止められている（ERR_ADDRESS_INVALID。サイトの不具合ではない）。本体のプログラムは 2.1MB（圧縮して約550KB。three.js を含む）で、間取り専用版も同じ物を読む。
+- **2026-12-04**: 「3dで一人称視点で歩けるみたいなモードを」で、3Dの上に「歩く」を足した（`src/walk.ts` と `main.ts` の「3D: 歩いて見る」）。ドラッグで見回し、床を押すとそこへ歩き、WASD・矢印キーでも歩ける。壁は通り抜けず（当たりは壁のメッシュへの光線。ドアの所は壁に穴があるので通れる）、目の高さ（床に座る〜天井の近く）と画角を変えられ、2Dに歩いている所と向き・写る広さの印を出す。歩き始める所は、回転の中心がある部屋の真ん中（はじめは画面の真ん中の光線が床に当たる所にしたが、斜めに見下ろしていると家の奥の壁ぎわになり、壁しか写らなかった）。E2E は `tests/walk-editor.mjs`（`--walk-only`）。
+  - 同じ日の「AI特有の丸い角ね そのあたりのAIぽさ消せない」で、画面の角の丸み（`border-radius`。まるい印の 50% のほかは 0）、すりガラスのぼかし（`backdrop-filter`）、ふわっとした影（`--shadow` などの大きなぼかしの影）をやめた。浮かぶメニューは影の代わりに濃い線（`--line-strong`）で分ける。これからも足さない（下の「気をつけること」）。アプリのアイコン（`public/favicon.svg` ほか）の角の丸みはそのまま。
 - **2026-10-19（その9）**: 「重い」「ペンで描くなのに範囲になってる」「ドーナツも描けるように」「川の真ん中の線」「すべて見直せ」への対応。
   - 軽くする（`src/main.ts`）: `rebuildThreeScene` は2Dだけを表示中なら作らず（`threeSceneKey = null`、3Dを見るときに `ensureThreeScene`）、間取り・屋根・隠した階・屋根の表示・絵柄の JSON（`threeSceneSignature`）が前と同じなら選択の枠だけ直す（`refreshSelectionBoxes`。枠を付ける物には `userData.selectionTarget`）。家具・ドア・窓は形を決める値の JSON を鍵に作り置きを `clone` して使い（`cachedModel`。形と材質は `cachedResources` に入れ、`disposeGroup`・`removeThreeObjects` では捨てない。3回の作り直しで使われなければ `trimModelCache` で捨てる）、草の置き場所も作り置き（`grassCache`）。捨てる形・材質は次に3Dを描いた後で捨てる（`pendingDisposal` → `flushDisposal`。先に捨てるとシェーダーを組み直して重い）。影は `renderer.shadowMap.autoUpdate = false` で、物や光が変わったときだけ `needsUpdate`。シーンを作り直さずに3Dを変える所（`syncThreeWhileDragging`）では `threeSceneKey = null`。E2E の3Dを調べる関数は先に `ensureThreeScene()` を呼ぶ。測り方は `.codex/perf.mjs`・`.codex/cpu.mjs`（作業用）。
   - ペンで塗る（`src/brush-area.ts`）: 描き方に `brush`（床と、池・花壇・芝生・ラグだけ。`isAreaKey`）。線を幅のある帯（区切りの四角と点の丸）にして `polygon-clipping` で合わせ（`brushStroke`）、重なった同じ物（床は同じ素材で名前のない物、自由な形は同じ種類）と `unionRegions`、けずるときは `subtractRegion`。床は `floorFromRegion`（輪郭128点・穴32まで）、自由な形は `freeFrame(outer, margin, holes)` で `path` と `holes`（割合の輪）にする（`paintFloor`・`paintFreeArea`）。ペンのツールでは閉じる形ははじめから塗る（`drawMethodFor`）。床の「囲んで描く」と「ペンで塗る」は部屋のツール。
@@ -372,6 +378,8 @@ E2E は `PASS: …` の行が出れば、その項目は成功（2026-11-24 の�
 
 ## 10. 気をつけること・残っている課題
 
+- **見た目**: ボタンや欄の角を丸めない（`border-radius` は 0。まるい印だけ 50%）、すりガラスのぼかし（`backdrop-filter`）とふわっとした大きな影を使わない（2026-12-04 にユーザーから「AI特有の丸い角」「AIぽさ消せない」）。分けるのは線と面の色で。
+- **開発用サーバーは `C:` を大文字で**: 作業の場所が小文字の `c:Users…` のまま `vite`（`npm run dev`・E2E・`.codex` の試しの台本）を動かすと、画面に「No matching HTML proxy module found from …/index.html?html-proxy&index=0.js」の赤いエラーが出て、アプリが動かない（index.html の中の `<script>` の名前が、大文字・小文字の違いで別の物になる）。`cd "C:/Users/…/madori-main"` のように大文字の `C:` に移ってから動かす。
 - **2026-10-10 の選択操作**: `main.ts` の `multiSelection` は保存しない一時的な集合で、既存の `selectedId` を主選択として残す。Ctrl/Cmd＋クリックで追加・解除し、2Dは全要素を、3Dは家具をつかんでまとめて動かせる。`selection.ts` が共通の差分を足し、元の座標をスナップし直さない。固定した物は除外する。1ジェスチャー1履歴、Esc・pointercancel・フォーカス喪失で原位置へ戻す。描くツールは短いクリック、置くツールは450msの長押しで選択する。`tests/selection-editor.mjs` は通常のE2Eから呼ぶ。
 - **2026-10-10 の和風家具12種類**: 畳・座布団・ちゃぶ台・屏風・障子の衝立・行灯・階段箪笥・囲炉裏・火鉢・縁台・檜風呂・つくばい。`furniture-shapes.ts` の `japaneseParts` と `JAPANESE_MATERIALS` が2D・3D共通の部品データ（2026-10-14 に、ほかの家具にも使えるよう `furnitureParts` と `PART_MATERIALS` に広げた）。高さ1cm〜30m（ほかの家具の下限10cmはそのまま）。標準・横長・縦長・最小の形と高さは家具の単体テストで確認する。
 

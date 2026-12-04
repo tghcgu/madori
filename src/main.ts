@@ -55,6 +55,10 @@ import { BRUSH_WIDTH_RANGE, MAX_FREE_RING_POINTS, brushStroke, clampBrushWidth, 
 import clipping, { type MultiPolygon, type Pair } from "polygon-clipping";
 import { centeredFloorSize, floorPreset, isEllipseFloor, presetOutline, regularFloor, regularFloorOutline, regularFloorSize, regularFloorSides, type FloorPreset } from "./floor-editing";
 import { ROOF_LABELS, isRoofKind, isRadialRoof, roofOutline, roofSides, roofRise, regularRoofSize, radialRoofModel, type RoofKind } from "./roof-shapes";
+import {
+  DEFAULT_WALK_EYE, DEFAULT_WALK_FOV, WALK_EYES, WALK_FOV_MAX, WALK_FOV_MIN, WALK_RADIUS, WALK_TURN,
+  clampPitch, clampWalkFov, goalStep, horizontalFov, isWalkEye, lookTurn, openYaw, slideAlongWall, walkForward, walkStartPoint, walkStep, yawOf,
+} from "./walk";
 
 // 間取り専用版（3Dなし）。/plan/ で開いたとき（index.html の先頭で印を付ける）は、同じアプリで3Dの欄と3Dだけの設定を出さない。
 // 間取りのデータは本体と同じ所に保存するので、どちらで開いても同じ間取りを続けて編集できる
@@ -839,11 +843,18 @@ interface SavedViewState {
   look?: { style?: string; dot?: number; background?: string };
   // 3Dの絵柄
   look3d?: string;
+  // 3Dを歩いて見るときの目の高さ（m）と画角（度）
+  walk?: { eye?: number; fov?: number };
 }
 
 const viewState: SavedViewState = loadViewState();
 // 3Dの絵柄（three-style.ts）。標準とリアル以外は、描いたあとに画面全体へ効果をかける
 let threeStyle: ThreeStyle = isThreeStyle(viewState.look3d) ? viewState.look3d : "standard";
+// 3Dを歩いて見る（一人称視点）。歩いていないときは null。目の高さと画角は、歩いていないときも覚えておく
+let walk: WalkState | null = null;
+const savedWalk = viewState.walk ?? {};
+let walkEye = isWalkEye(savedWalk.eye) ? savedWalk.eye : DEFAULT_WALK_EYE;
+let walkFov = typeof savedWalk.fov === "number" ? clampWalkFov(savedWalk.fov) : DEFAULT_WALK_FOV;
 // 起動して元に戻し終えるまでは、途中の表示で記録を上書きしない
 let viewStateReady = false;
 let viewStateTimer = 0;
@@ -1376,6 +1387,8 @@ function setupUi(): void {
   window.addEventListener("blur", () => { cancelThreeDrag(); threeMoveId = null; syncThreeMoveMode(); });
   // 移動モードを入れる・切る（何も選んでいなくても入れられる）
   document.querySelector("#threeMoveToggle")?.addEventListener("click", () => {
+    // 歩いている間に移動モードにしたら、歩くのをやめて歩く前の視点に戻る
+    stopWalk();
     threeMoveMode = !threeMoveMode;
     threeMoveId = null;
     activeTool = "select";
@@ -1384,6 +1397,8 @@ function setupUi(): void {
     syncThreeMoveMode();
     if (threeMoveMode) showThreeHint("移動モード: 動かしたい物（床・壁・屋根・家具など）をドラッグします。もう一度押すか Esc で終わります");
   });
+  // 歩くときのキーは、ふだんのキー（矢印で選んだ物を動かすなど）より先に受け取る
+  setupWalk();
   window.addEventListener("keydown", handleKeyDown);
 
   bindSplitDivider();
@@ -2581,6 +2596,9 @@ function bindSplitDivider(): void {
 }
 
 function applyViewMode(nextMode: ViewMode, persist = true, restore = false): void {
+  // 2Dだけにしたら、歩くのをやめて歩く前の視点に戻す（3Dだけ・並べて表示にしたときは、歩いたまま）
+  if (nextMode === "plan") stopWalk();
+  const walking = Boolean(walk);
   viewMode = nextMode;
   workspace.dataset.viewMode = viewMode;
   placePropertiesPanel();
@@ -2601,7 +2619,7 @@ function applyViewMode(nextMode: ViewMode, persist = true, restore = false): voi
     if (viewMode !== "plan") {
       // 2Dだけを見ていた間は3Dを作らないので、ここで作る
       ensureThreeScene();
-      if (!cameraRestored) frameCamera(getGlobalBounds());
+      if (!cameraRestored && !walking) frameCamera(getGlobalBounds());
       render3dOnce();
     }
     if (restore) {
@@ -2815,8 +2833,13 @@ function saveViewState(): void {
   if (rect.width > 0 && rect.height > 0) {
     viewState.plan = { x: (rect.width / 2 - view.x) / view.zoom, y: (rect.height / 2 - view.y) / view.zoom, zoom: view.zoom };
   }
-  // 間取り専用版では3Dのカメラを動かさないので、本体で見ていた向きを残す
-  if (!PLAN_EDITION) viewState.camera = { position: camera.position.clone().add(sceneOrigin()).toArray(), target: controls.target.clone().add(sceneOrigin()).toArray() };
+  // 間取り専用版では3Dのカメラを動かさないので、本体で見ていた向きを残す。歩いている間は、歩く前の視点を記録する（開き直したら、ふつうの3Dで始まる）
+  if (!PLAN_EDITION) {
+    viewState.camera = walk
+      ? { position: walk.orbit.position.toArray(), target: walk.orbit.target.toArray() }
+      : { position: camera.position.clone().add(sceneOrigin()).toArray(), target: controls.target.clone().add(sceneOrigin()).toArray() };
+  }
+  viewState.walk = { eye: walkEye, fov: walkFov };
   viewState.hiddenFloors = [...hiddenFloorIds];
   viewState.roofs2d = roofVisible2d;
   viewState.roofs3d = roofVisible3d;
@@ -4057,6 +4080,8 @@ function handleDoubleClick(event: MouseEvent): void {
 }
 
 function handleThreePointerDown(event: PointerEvent): void {
+  // 歩いている間は、選ぶ・置く・回すをしない（押した所へ歩く。handleWalkPointerDown）
+  if (walk) return;
   // 2本目の指（ピンチでの拡大縮小など）が触れたら、長押しで家具をつかむのはやめる
   if (threeLongPress && event.pointerId !== threeLongPress.pointerId) cancelThreeLongPress();
   // 右ドラッグ・Shift＋左ドラッグは視点移動。Ctrl/Cmd は複数選択に使う。
@@ -4176,6 +4201,7 @@ let threeOrbit: { pointerId: number; pivot: THREE.Vector3; x: number; y: number 
 const threeTouches = new Set<number>();
 
 function startThreeOrbit(event: PointerEvent): void {
+  if (walk) return;
   if (event.pointerType === "touch" && threeTouches.size > 1) {
     threeOrbit = null;
     return;
@@ -4410,7 +4436,7 @@ let threeHoverTip: HTMLDivElement | null = null;
 let threeHoverNudgeUntil = 0;
 
 function queueThreeHover(event: PointerEvent): void {
-  if (event.pointerType !== "mouse") return;
+  if (event.pointerType !== "mouse" || walk) return;
   threeHoverEvent = event;
   if (threeHoverFrame) return;
   threeHoverFrame = requestAnimationFrame(() => {
@@ -4484,6 +4510,10 @@ function clearThreeHover(): void {
 }
 
 function handleThreePointerUp(event: PointerEvent): void {
+  if (walk) {
+    threePointerDown = null;
+    return;
+  }
   if (threeDrag) {
     if (event.pointerId === threeDrag.pointerId) finishThreeDrag();
     return;
@@ -4527,6 +4557,7 @@ function selectThreeEntity(entityId: string | null): void {
 }
 
 function handleThreeDoubleClick(event: MouseEvent): void {
+  if (walk) return;
   if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || threeDrag || activeTool === "furniture" || activeTool === "erase") return;
   const id = pickThreeEntity(event), entity = id ? findEntity(id) : undefined;
   if (!isThreeDoubleSelect(entity)) return;
@@ -4543,7 +4574,552 @@ function syncThreeMoveMode(): void {
     button.classList.toggle("is-active", threeMoveMode);
     button.setAttribute("aria-pressed", String(threeMoveMode));
   }
-  if (!threeDrag) threeCanvas.style.cursor = threeMoveMode || threeMoveId ? "move" : "grab";
+  if (!threeDrag) threeCanvas.style.cursor = walkLook?.moved ? "grabbing" : threeMoveMode || threeMoveId ? "move" : "grab";
+}
+
+// ---- 3D: 歩いて見る（一人称視点） ----
+// 「歩く」で入る。目の高さに立ち、ドラッグ（指1本）で見回し、床をクリック（タップ）するとそこへ歩く。WASD・矢印キーでも歩ける（Shift で速く、←→・Q・E で向きを変える）。
+// ホイール・2本指のピンチ・「画角」のつまみで、広く写す・狭く写す。壁は通り抜けない（ドア・掃き出し窓・壁の穴の所は通れる）。家具は通り抜ける。
+// 歩いている階は、2Dで開いている階（2Dで階を切り替えると、同じ所の上・下の階へ）。歩いている所と向きは2Dに印で出し、印をドラッグしても動かせる。
+// Esc か「終わる」で、歩く前の視点に戻る
+interface WalkState {
+  // 立っている所（2Dの cm）と、歩いている階
+  x: number;
+  y: number;
+  floorId: string;
+  // 向き（真上から見て左回りが正、0 は2Dの上向き）と、見上げる角度（ラジアン）
+  yaw: number;
+  pitch: number;
+  // 歩く前の視点（間取りの原点からの位置 m。作り直しで場面の中心が動いても戻せる）と画角
+  orbit: { position: THREE.Vector3; target: THREE.Vector3; fov: number };
+  // クリックした所へ歩いている途中なら、その所（2Dの cm）。壁に当たって進めないコマが続いたら、あきらめる
+  goal: Point | null;
+  stuck: number;
+  // 前のコマの時刻（ミリ秒）
+  last: number;
+}
+
+// 視線の先の、回転の中心までの距離（m）。ホラーのかすみなどは、ここからの距離で強さが決まる
+const WALK_FOCUS = 2.5;
+// 壁を調べる高さ（床から m）。ひざ（腰窓の下の壁に当たる）と胸。ドアの上の壁（2m より上）には当たらない
+const WALK_RAY_HEIGHTS = [0.35, 1.1];
+// 歩くときに受け取るキー（押している間だけ動く）
+const WALK_KEY_CODES = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyQ", "KeyE", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "ShiftLeft", "ShiftRight"]);
+const walkKeys = new Set<string>();
+// 見回しているドラッグ（動かした量が少なければ、離したときにそこへ歩く）と、2本指のピンチ
+let walkLook: { pointerId: number; x: number; y: number; startX: number; startY: number; moved: boolean } | null = null;
+const walkTouches = new Map<number, Point>();
+let walkPinch: { distance: number; fov: number } | null = null;
+// 当たりを調べる壁（作り直すまで同じ物を使う）
+let walkWalls: { round: number; count: number; meshes: THREE.Object3D[] } | null = null;
+const walkRaycaster = new THREE.Raycaster();
+// 2Dの印をドラッグしているとき（turn は向きのつまみ）
+let walkMarkerDrag: { pointerId: number; turn: boolean } | null = null;
+
+function walkFloorIndex(): number {
+  const floorId = walk?.floorId;
+  const index = floorId ? state.floors.findIndex((floor) => floor.id === floorId) : -1;
+  return index >= 0 ? index : state.activeFloor;
+}
+
+// 歩いている階の、床の上の高さ（m）
+function walkGroundY(index = walkFloorIndex()): number {
+  return floorBaseY(index) + floorTopOffset(index);
+}
+
+// 3Dの位置（m）から2Dの位置（cm）
+function planPointOf(point: THREE.Vector3): Point {
+  return { x: point.x / SCALE_3D + threeSceneCenter.x, y: point.z / SCALE_3D + threeSceneCenter.y };
+}
+
+// 歩き始める。回転の中心（見ていた所）がある部屋の真ん中（部屋の外なら、いちばん近い部屋の真ん中）に立つ。
+// 向きは、いまの3Dと同じ向き。目の前がすぐ壁なら、近い向きのうち見渡せる向きへ回す
+function startWalk(): void {
+  if (PLAN_EDITION || walk || viewMode === "plan") return;
+  cancelThreeDrag();
+  cancelThreeLongPress();
+  threeOrbit = null;
+  threeMoveMode = false;
+  threeMoveId = null;
+  clearThreeHover();
+  hideThreeHoverTip();
+  ensureThreeScene();
+  const index = state.activeFloor;
+  const floor = state.floors[index];
+  if (!floor) return;
+  camera.updateMatrixWorld();
+  const forward = camera.getWorldDirection(new THREE.Vector3());
+  const preferred = planPointOf(controls.target);
+  const point = walkStartPoint(floor.entities.filter(isRoom).map((item) => floorPolygon(item)), preferred) ?? preferred;
+  // 壁に近すぎたら離し、目の前が開けている向きを選ぶ（まだ walk がないので、当たりは開いている階で調べる）
+  const scene = walkPushOut({ x: (point.x - threeSceneCenter.x) * SCALE_3D, y: (point.y - threeSceneCenter.y) * SCALE_3D });
+  const start = { x: scene.x / SCALE_3D + threeSceneCenter.x, y: scene.y / SCALE_3D + threeSceneCenter.y };
+  const facing = Math.hypot(forward.x, forward.z) > 0.05 ? yawOf(forward.x, forward.z) : 0;
+  const yaw = openYaw(facing, (candidate) => walkViewDistance(scene, walkGroundY(index) + walkEye, walkForward(candidate), 6));
+  walk = {
+    x: start.x,
+    y: start.y,
+    floorId: floor.id,
+    yaw,
+    pitch: 0,
+    orbit: { position: camera.position.clone().add(sceneOrigin()), target: controls.target.clone().add(sceneOrigin()), fov: camera.fov },
+    goal: null,
+    stuck: 0,
+    last: performance.now(),
+  };
+  walkKeys.clear();
+  // 回転・拡大のなめらかに止まる残りの動きを出し切ってから、OrbitControls を止める（歩いている間は使わない）
+  controls.enableDamping = false;
+  controls.update();
+  controls.enabled = false;
+  camera.fov = walkFov;
+  camera.updateProjectionMatrix();
+  applyWalkCamera();
+  syncThreeMoveMode();
+  syncWalkUi();
+}
+
+// 歩くのをやめる。restore なら、歩く前の視点と画角に戻す
+function stopWalk(restore = true): void {
+  if (!walk) return;
+  const { orbit } = walk;
+  walk = null;
+  walkLook = null;
+  walkPinch = null;
+  walkTouches.clear();
+  walkKeys.clear();
+  walkMarkerDrag = null;
+  camera.fov = orbit.fov;
+  camera.updateProjectionMatrix();
+  if (restore) {
+    camera.position.copy(orbit.position).sub(sceneOrigin());
+    controls.target.copy(orbit.target).sub(sceneOrigin());
+  }
+  controls.enabled = true;
+  controls.enableDamping = true;
+  controls.update();
+  threeNeedsRender = true;
+  syncThreeMoveMode();
+  syncWalkUi();
+  scheduleViewStateSave();
+}
+
+// 立っている所・向き・目の高さに、カメラを合わせる
+function applyWalkCamera(): void {
+  if (!walk) return;
+  walk.pitch = clampPitch(walk.pitch);
+  camera.position.set((walk.x - threeSceneCenter.x) * SCALE_3D, walkGroundY() + walkEye, (walk.y - threeSceneCenter.y) * SCALE_3D);
+  const level = Math.cos(walk.pitch);
+  controls.target.set(
+    camera.position.x - Math.sin(walk.yaw) * level * WALK_FOCUS,
+    camera.position.y + Math.sin(walk.pitch) * WALK_FOCUS,
+    camera.position.z - Math.cos(walk.yaw) * level * WALK_FOCUS,
+  );
+  controls.update();
+  threeNeedsRender = true;
+  syncWalkMarker();
+}
+
+// 1コマぶん歩く（押しているキー、クリックした所への道のり）。2Dで階を切り替えていたら、その階へ移る
+function stepWalk(now: number): void {
+  if (!walk) return;
+  const seconds = clamp((now - walk.last) / 1000, 0, 0.1);
+  walk.last = now;
+  let changed = false;
+  const active = state.floors[state.activeFloor];
+  if (active && active.id !== walk.floorId) {
+    walk.floorId = active.id;
+    walk.goal = null;
+    settleWalk();
+    syncWalkUi();
+    changed = true;
+  }
+  const held = (...codes: string[]) => codes.some((code) => walkKeys.has(code));
+  const run = held("ShiftLeft", "ShiftRight");
+  const turn = Number(held("ArrowLeft", "KeyQ")) - Number(held("ArrowRight", "KeyE"));
+  if (turn) {
+    walk.yaw += turn * WALK_TURN * (run ? 2 : 1) * seconds;
+    changed = true;
+  }
+  let move = walkStep({ forward: held("KeyW", "ArrowUp"), back: held("KeyS", "ArrowDown"), left: held("KeyA"), right: held("KeyD") }, walk.yaw, seconds, run);
+  let toGoal = false;
+  if (move.x || move.y) walk.goal = null;
+  else if (walk.goal) {
+    const dx = (walk.goal.x - walk.x) * SCALE_3D, dy = (walk.goal.y - walk.y) * SCALE_3D;
+    const remaining = Math.hypot(dx, dy);
+    if (remaining < 0.02) walk.goal = null;
+    else {
+      const step = goalStep(remaining, seconds);
+      move = { x: (dx / remaining) * step, y: (dy / remaining) * step };
+      toGoal = true;
+    }
+  }
+  if (move.x || move.y) {
+    const allowed = walkCollide(move);
+    const wanted = Math.hypot(move.x, move.y), got = Math.hypot(allowed.x, allowed.y);
+    // 壁に当たって、クリックした所へ進めないコマが続いたら、そこで止まる
+    if (toGoal && got < wanted * 0.3) {
+      walk.stuck += 1;
+      if (walk.stuck > 8) walk.goal = null;
+    } else walk.stuck = 0;
+    walk.x += allowed.x / SCALE_3D;
+    walk.y += allowed.y / SCALE_3D;
+    if (got > 0) changed = true;
+  }
+  if (changed) applyWalkCamera();
+}
+
+// 階を移ったとき: いまの所がその階の部屋の外（下の階より狭い2階の、外の宙など）なら、いちばん近い部屋の真ん中へ。壁に近すぎたら離す
+function settleWalk(): void {
+  if (!walk) return;
+  const floor = state.floors[walkFloorIndex()];
+  const rooms = floor ? floor.entities.filter(isRoom).map((item) => floorPolygon(item)) : [];
+  const current = walk;
+  if (rooms.length && !rooms.some((polygon) => pointInPolygon(current.x, current.y, polygon))) {
+    const point = walkStartPoint(rooms, { x: current.x, y: current.y });
+    if (point) {
+      current.x = point.x;
+      current.y = point.y;
+    }
+  }
+  const scene = walkPushOut({ x: (current.x - threeSceneCenter.x) * SCALE_3D, y: (current.y - threeSceneCenter.y) * SCALE_3D });
+  current.x = scene.x / SCALE_3D + threeSceneCenter.x;
+  current.y = scene.y / SCALE_3D + threeSceneCenter.y;
+}
+
+// 当たりを調べる壁: 壁と、図形の壁（円・多角形）。石垣などの自由な形の壁も、壁の物として作られている。ドア・窓・家具は入れない
+function walkWallMeshes(): THREE.Object3D[] {
+  const count = planGroup.children.length;
+  if (walkWalls && walkWalls.round === modelCacheRound && walkWalls.count === count) return walkWalls.meshes;
+  const ids = new Set<string>();
+  for (const floor of state.floors) for (const entity of floor.entities) if (entity.type === "wall" || isShape(entity)) ids.add(entity.id);
+  const meshes: THREE.Object3D[] = [];
+  planGroup.traverse((object) => {
+    if (!(object as THREE.Mesh).isMesh || object.userData.ignoreSelection || !ids.has(object.userData.entityId)) return;
+    for (let parent: THREE.Object3D | null = object; parent && parent !== planGroup; parent = parent.parent) if (!parent.visible) return;
+    meshes.push(object);
+  });
+  walkWalls = { round: modelCacheRound, count, meshes };
+  return meshes;
+}
+
+// 3Dの所 at（m、x と z）から、向き dir（長さ1、2Dの向き）へ far まで見て、いちばん近い壁の面（距離と、体の側を向いた面の向き）。
+// 高さは、歩いている階の床からのひざと胸
+function walkWallHit(at: { x: number; y: number }, dir: { x: number; y: number }, far: number): { distance: number; normal: { x: number; y: number } } | null {
+  const meshes = walkWallMeshes();
+  if (!meshes.length) return null;
+  planGroup.updateMatrixWorld();
+  const groundY = walkGroundY();
+  let nearest: { distance: number; normal: { x: number; y: number } } | null = null;
+  for (const height of WALK_RAY_HEIGHTS) {
+    walkRaycaster.set(new THREE.Vector3(at.x, groundY + height, at.y), new THREE.Vector3(dir.x, 0, dir.y));
+    walkRaycaster.far = far;
+    for (const hit of walkRaycaster.intersectObjects(meshes, false)) {
+      if (!hit.face) continue;
+      const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      const flat = Math.hypot(normal.x, normal.z);
+      // 上や下を向いた面（壁の上の面など）と、裏から見た面（壁の中から外へ出るとき）は数えない
+      if (flat < 0.3) continue;
+      const facing = { x: normal.x / flat, y: normal.z / flat };
+      if (facing.x * dir.x + facing.y * dir.y >= 0) continue;
+      if (!nearest || hit.distance < nearest.distance) nearest = { distance: hit.distance, normal: facing };
+      break;
+    }
+  }
+  return nearest;
+}
+
+// 3Dの所 at（m、x と z）の高さ y から、向き dir（2Dの向き）へまっすぐ見て、見える物（壁・ドア・家具など）までの距離。far までに何もなければ far
+function walkViewDistance(at: { x: number; y: number }, y: number, dir: { x: number; y: number }, far: number): number {
+  planGroup.updateMatrixWorld();
+  walkRaycaster.set(new THREE.Vector3(at.x, y, at.y), new THREE.Vector3(dir.x, 0, dir.y));
+  walkRaycaster.far = far;
+  const hit = walkRaycaster.intersectObjects(planGroup.children, true).find((item) => isSeenMesh(item.object));
+  return hit ? hit.distance : far;
+}
+
+// 3Dに見えている面か（隠した階や、見えない当たりの箱でない）
+function isSeenMesh(object: THREE.Object3D): boolean {
+  const mesh = object as THREE.Mesh;
+  if (!mesh.isMesh) return false;
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  if (!materials.some((material) => material && material.visible && !(material.transparent && material.opacity < 0.05))) return false;
+  for (let parent: THREE.Object3D | null = object; parent && parent !== planGroup; parent = parent.parent) if (!parent.visible) return false;
+  return true;
+}
+
+// 体の半径より壁に近くならないように、まわりの壁から押し戻した所（ドアの枠に引っかからず、真ん中へ寄って通れる）
+function walkPushOut(at: { x: number; y: number }): { x: number; y: number } {
+  const after = { ...at };
+  for (let index = 0; index < 8; index += 1) {
+    const angle = (index * Math.PI) / 4;
+    const dir = { x: Math.cos(angle), y: Math.sin(angle) };
+    const hit = walkWallHit(after, dir, WALK_RADIUS);
+    if (!hit) continue;
+    // 壁の面までのまっすぐな距離が、体の半径になるまで押し戻す
+    const gap = hit.distance * -(hit.normal.x * dir.x + hit.normal.y * dir.y);
+    const push = WALK_RADIUS - gap;
+    if (push <= 0) continue;
+    after.x += hit.normal.x * push;
+    after.y += hit.normal.y * push;
+  }
+  return after;
+}
+
+// 動きたい量 move（m、2Dの向き）のうち、壁を通り抜けずに動ける量。斜めに当たったら壁に沿ってすべらせ、動いたあとは壁から押し戻す
+function walkCollide(move: { x: number; y: number }): { x: number; y: number } {
+  if (!walk || !walkWallMeshes().length) return move;
+  const from = { x: (walk.x - threeSceneCenter.x) * SCALE_3D, y: (walk.y - threeSceneCenter.y) * SCALE_3D };
+  let result = { ...move };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const length = Math.hypot(result.x, result.y);
+    if (length < 1e-6) return { x: 0, y: 0 };
+    const hit = walkWallHit(from, { x: result.x / length, y: result.y / length }, length + WALK_RADIUS);
+    if (!hit) break;
+    result = slideAlongWall(result, hit.normal);
+  }
+  const after = walkPushOut({ x: from.x + result.x, y: from.y + result.y });
+  return { x: after.x - from.x, y: after.y - from.y };
+}
+
+// 押した所へ歩く。床が見えていればその所、壁や家具が手前に見えていれば、その手前まで
+function walkToward(event: MouseEvent): void {
+  if (!walk) return;
+  setThreeRay(event);
+  planGroup.updateMatrixWorld(true);
+  const floorHit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -walkGroundY()), new THREE.Vector3());
+  const floorDistance = floorHit ? floorHit.distanceTo(camera.position) : Infinity;
+  const hit = raycaster.intersectObjects(planGroup.children, true).find((item) => isSeenMesh(item.object));
+  let target: THREE.Vector3 | null = null;
+  if (hit && hit.distance < floorDistance - 0.01) {
+    target = hit.point.clone();
+    const back = new THREE.Vector3(target.x - camera.position.x, 0, target.z - camera.position.z);
+    const length = back.length();
+    if (length > 1e-6) target.addScaledVector(back.divideScalar(length), -Math.min(length, WALK_RADIUS + 0.15));
+  } else if (floorHit && floorDistance < 300) target = floorHit;
+  if (!target) return;
+  walk.goal = planPointOf(target);
+  walk.stuck = 0;
+}
+
+function setWalkFov(value: number): void {
+  walkFov = clampWalkFov(Math.round(value * 10) / 10);
+  if (walk) {
+    camera.fov = walkFov;
+    camera.updateProjectionMatrix();
+    threeNeedsRender = true;
+  }
+  const input = document.querySelector<HTMLInputElement>("#walkFovInput");
+  if (input) input.value = String(Math.round(walkFov));
+  syncWalkMarker();
+  scheduleViewStateSave();
+}
+
+function handleWalkPointerDown(event: PointerEvent): void {
+  if (!walk) return;
+  event.preventDefault();
+  if (event.pointerType === "touch") {
+    walkTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (walkTouches.size >= 2) {
+      // 2本目の指: 見回すのをやめて、ピンチで画角を変える
+      const [a, b] = [...walkTouches.values()];
+      walkPinch = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), fov: walkFov };
+      walkLook = null;
+      return;
+    }
+  }
+  walkLook = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY, moved: false };
+  try {
+    threeCanvas.setPointerCapture(event.pointerId);
+  } catch {
+    // 指がもう離れているときなど
+  }
+}
+
+function handleWalkPointerMove(event: PointerEvent): void {
+  if (!walk) return;
+  if (walkTouches.has(event.pointerId)) walkTouches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (walkPinch && walkTouches.size >= 2) {
+    const [a, b] = [...walkTouches.values()];
+    // 指を広げると狭く写す（寄って見える）
+    setWalkFov((walkPinch.fov * walkPinch.distance) / Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)));
+    return;
+  }
+  if (!walkLook || event.pointerId !== walkLook.pointerId) return;
+  if (!walkLook.moved) {
+    // 少しだけなら、まだクリック（離したときに、そこへ歩く）
+    if (Math.hypot(event.clientX - walkLook.startX, event.clientY - walkLook.startY) <= (event.pointerType === "touch" ? TOUCH_TAP_SLOP : CLICK_SLOP)) return;
+    walkLook.moved = true;
+    threeCanvas.style.cursor = "grabbing";
+  }
+  const turn = lookTurn(event.clientX - walkLook.x, event.clientY - walkLook.y, walkFov, threeCanvas.clientHeight);
+  walkLook.x = event.clientX;
+  walkLook.y = event.clientY;
+  walk.yaw += turn.yaw;
+  walk.pitch = clampPitch(walk.pitch + turn.pitch);
+  applyWalkCamera();
+}
+
+function handleWalkPointerUp(event: PointerEvent): void {
+  if (!walk) return;
+  walkTouches.delete(event.pointerId);
+  if (walkTouches.size < 2) walkPinch = null;
+  if (!walkLook || event.pointerId !== walkLook.pointerId) return;
+  const look = walkLook;
+  walkLook = null;
+  threeCanvas.style.cursor = "grab";
+  // 動かさずに離したら（クリック・タップ）、そこへ歩く。右クリックでは歩かない
+  if (look.moved || event.type !== "pointerup" || (event.pointerType === "mouse" && event.button !== 0)) return;
+  walkToward(event);
+}
+
+function handleWalkWheel(event: WheelEvent): void {
+  if (!walk) return;
+  event.preventDefault();
+  // 下へ回すと広く写す（ふつうの3Dで引くのと同じ向き）
+  const delta = clamp(event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY, -200, 200);
+  setWalkFov(walkFov * Math.exp(delta * 0.001));
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  return element?.tagName === "INPUT" || element?.tagName === "SELECT" || element?.tagName === "TEXTAREA" || Boolean(element?.isContentEditable);
+}
+
+// 歩いている間のキー。ふだんのキー（矢印で選んだ物を動かす・Esc で選択を外すなど）より先に受け取る
+function handleWalkKeyDown(event: KeyboardEvent): void {
+  if (!walk || isTypingTarget(event.target)) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    stopWalk();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || !WALK_KEY_CODES.has(event.code)) return;
+  walkKeys.add(event.code);
+  if (event.code.startsWith("Shift")) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
+function setupWalk(): void {
+  if (PLAN_EDITION) return;
+  document.querySelector("#threeWalkToggle")?.addEventListener("click", () => (walk ? stopWalk() : startWalk()));
+  document.querySelector("#walkExitButton")?.addEventListener("click", () => stopWalk());
+  const eye = document.querySelector<HTMLSelectElement>("#walkEyeSelect");
+  if (eye) {
+    eye.innerHTML = WALK_EYES.map(({ value, label }) => `<option value="${value}">${escapeHtml(label)}</option>`).join("");
+    eye.addEventListener("change", () => {
+      const value = Number(eye.value);
+      if (!isWalkEye(value)) return;
+      walkEye = value;
+      applyWalkCamera();
+      scheduleViewStateSave();
+      // 選んだあとは、キーで歩けるように選ぶ欄から外す
+      eye.blur();
+    });
+  }
+  const fov = document.querySelector<HTMLInputElement>("#walkFovInput");
+  if (fov) {
+    fov.min = String(WALK_FOV_MIN);
+    fov.max = String(WALK_FOV_MAX);
+    fov.addEventListener("input", () => setWalkFov(Number(fov.value)));
+    fov.addEventListener("change", () => fov.blur());
+  }
+  const floorButton = (selector: string, step: number) => document.querySelector(selector)?.addEventListener("click", () => setActiveFloorIndex(walkFloorIndex() + step));
+  floorButton("#walkDownButton", -1);
+  floorButton("#walkUpButton", 1);
+  threeCanvas.addEventListener("pointerdown", handleWalkPointerDown);
+  threeCanvas.addEventListener("pointermove", handleWalkPointerMove);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) threeCanvas.addEventListener(type, handleWalkPointerUp);
+  threeCanvas.addEventListener("wheel", handleWalkWheel, { passive: false });
+  threeCanvas.addEventListener("contextmenu", (event) => { if (walk) event.preventDefault(); });
+  window.addEventListener("keydown", handleWalkKeyDown, true);
+  window.addEventListener("keyup", (event) => walkKeys.delete(event.code), true);
+  window.addEventListener("blur", () => walkKeys.clear());
+  setupWalkMarker();
+  syncWalkUi();
+}
+
+// 2Dの印: 体（ドラッグで動かす）と、向きのつまみ（ドラッグで向きを変える）
+function setupWalkMarker(): void {
+  const body = document.querySelector<HTMLElement>("#walkMarkerBody");
+  const turn = document.querySelector<HTMLElement>("#walkMarkerTurn");
+  if (!body || !turn) return;
+  const start = (turning: boolean) => (event: PointerEvent) => {
+    if (!walk || event.button !== 0) return;
+    event.preventDefault();
+    walkMarkerDrag = { pointerId: event.pointerId, turn: turning };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  };
+  const move = (event: PointerEvent) => {
+    if (!walk || walkMarkerDrag?.pointerId !== event.pointerId) return;
+    const point = screenToWorld(event);
+    if (walkMarkerDrag.turn) {
+      const dx = point.x - walk.x, dy = point.y - walk.y;
+      if (Math.hypot(dx, dy) * view.zoom > 4) walk.yaw = yawOf(dx, dy);
+    } else {
+      walk.x = point.x;
+      walk.y = point.y;
+      walk.goal = null;
+    }
+    applyWalkCamera();
+  };
+  const end = (event: PointerEvent) => {
+    if (walkMarkerDrag?.pointerId === event.pointerId) walkMarkerDrag = null;
+  };
+  body.addEventListener("pointerdown", start(false));
+  turn.addEventListener("pointerdown", start(true));
+  for (const element of [body, turn]) {
+    element.addEventListener("pointermove", move);
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) element.addEventListener(type, end);
+  }
+}
+
+function syncWalkUi(): void {
+  const walking = Boolean(walk);
+  const toggle = document.querySelector<HTMLButtonElement>("#threeWalkToggle");
+  if (toggle) {
+    toggle.classList.toggle("is-active", walking);
+    toggle.setAttribute("aria-pressed", String(walking));
+  }
+  const bar = document.querySelector<HTMLElement>("#walkBar");
+  if (bar) bar.hidden = !walking;
+  const index = walkFloorIndex();
+  const down = document.querySelector<HTMLButtonElement>("#walkDownButton");
+  const up = document.querySelector<HTMLButtonElement>("#walkUpButton");
+  if (down) down.disabled = !walking || index <= 0;
+  if (up) up.disabled = !walking || index >= state.floors.length - 1;
+  const eye = document.querySelector<HTMLSelectElement>("#walkEyeSelect");
+  if (eye) eye.value = String(walkEye);
+  const fov = document.querySelector<HTMLInputElement>("#walkFovInput");
+  if (fov) fov.value = String(Math.round(walkFov));
+  syncWalkMarker();
+}
+
+// 2Dの上の、歩いている所と見ている向き・広さの印。2Dの外にいるとき、ほかの階を開いているときは出さない
+function syncWalkMarker(): void {
+  const layer = document.querySelector<HTMLElement>("#walkLayer");
+  const marker = document.querySelector<HTMLElement>("#walkMarker");
+  if (!layer || !marker) return;
+  if (!walk || viewMode === "three" || walkFloorIndex() !== state.activeFloor) {
+    layer.hidden = true;
+    return;
+  }
+  layer.hidden = false;
+  // 2Dの絵と同じ所・同じ大きさの層に置く（はみ出した印は切る）
+  layer.style.left = `${planCanvas.offsetLeft}px`;
+  layer.style.top = `${planCanvas.offsetTop}px`;
+  layer.style.width = `${planCanvas.clientWidth}px`;
+  layer.style.height = `${planCanvas.clientHeight}px`;
+  marker.style.left = `${view.x + walk.x * view.zoom}px`;
+  marker.style.top = `${view.y + walk.y * view.zoom}px`;
+  const direction = marker.querySelector<HTMLElement>(".walk-marker-direction");
+  if (direction) direction.style.transform = `rotate(${-walk.yaw}rad)`;
+  const half = horizontalFov(walkFov, camera.aspect || 1) / 2;
+  const radius = 64;
+  const sx = (radius * Math.sin(half)).toFixed(1), sy = (-radius * Math.cos(half)).toFixed(1);
+  marker.querySelector("#walkMarkerCone")?.setAttribute("d", `M0 0 L${-Number(sx)} ${sy} A${radius} ${radius} 0 0 1 ${sx} ${sy} Z`);
 }
 
 function handleWheel(event: WheelEvent): void {
@@ -5655,6 +6231,8 @@ function render2d(): void {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
   drawStyledPlan(ctx, width, height, ratio, { grid: displaySettings.grid, ghost: true, editing: true });
+  // 歩いている所の印（2Dの上に重ねた部品。画像の書き出しには入らない）を、動かした・拡大した2Dに合わせる
+  syncWalkMarker();
   scheduleViewStateSave();
 }
 
@@ -11530,6 +12108,8 @@ function addSubtleGrid(bounds: Bounds | null, center: Point): void {
 }
 
 function frameCamera(bounds: Bounds | null): void {
+  // 全体を見る視点にするので、歩いていたらやめる（歩く前の視点には戻さない）
+  stopWalk(false);
   const size = bounds ? Math.max(bounds.w, bounds.h) * SCALE_3D : 7;
   let buildingHeight = (state.floors.length - basementCount()) * FLOOR_SPACING;
   // 高さを指定できる屋根は、実際に表示中のモデルの先端まで収める。
@@ -11556,7 +12136,8 @@ function render3dOnce(): void {
   camera.aspect = rect.width / rect.height;
   // 寄ったときに手前が切れず、引いたときに奥が消えないよう、見える範囲をカメラの距離に合わせる
   const distance = camera.position.distanceTo(controls.target);
-  camera.near = clamp(distance * 0.002, 0.0005, 0.1);
+  // 歩いているときは目の前5cmより近くは見ない（奥の壁や床がちらつかないように、奥行きの細かさを残す）
+  camera.near = walk ? 0.05 : clamp(distance * 0.002, 0.0005, 0.1);
   camera.far = Math.max(distance * 200, 1000);
   camera.updateProjectionMatrix();
   controls.update();
@@ -11875,9 +12456,10 @@ function setupThreeStyle(): void {
   applyThreeStyle(false);
 }
 
-function animate3d(): void {
+function animate3d(now = performance.now()): void {
   requestAnimationFrame(animate3d);
   if (viewMode === "plan" || document.hidden) return;
+  stepWalk(now);
   controls.update();
   if (threeNeedsRender) render3dOnce();
 }
@@ -11891,6 +12473,7 @@ function redrawAll(rebuild = true): void {
 function updateUi(): void {
   syncFloorEditing();
   syncThreeMoveMode();
+  syncWalkUi();
   syncToolHint();
   scheduleViewStateSave();
   renderGhostFloorOptions();

@@ -517,6 +517,16 @@
             </div>
           </div>
           <canvas id="planCanvas" aria-label="2D間取り編集キャンバス"></canvas>
+          <!-- 3Dで歩いているときの、歩いている所と向きの印（2Dの絵には描かないので、画像の書き出しには入らない） -->
+          <div class="walk-layer" id="walkLayer" hidden>
+            <div class="walk-marker" id="walkMarker">
+              <div class="walk-marker-direction">
+                <svg class="walk-marker-view" width="160" height="160" viewBox="-80 -80 160 160" aria-hidden="true"><path id="walkMarkerCone" d="M0 0" /></svg>
+                <button type="button" class="walk-marker-turn" id="walkMarkerTurn" title="向き（ドラッグで変える）" aria-label="向き"></button>
+              </div>
+              <button type="button" class="walk-marker-body" id="walkMarkerBody" title="歩いている所（ドラッグで動かす）" aria-label="歩いている所"></button>
+            </div>
+          </div>
           <div class="plan-selection" id="planSelection" hidden>
             <div class="plan-selection-bar" id="planSelectionBar" title="ドラッグで動かせます">
               <i data-lucide="grip-horizontal"></i>
@@ -538,6 +548,7 @@
             </div>
             <div class="three-overlay-row three-settings">
               <button class="mini-toggle" id="threeMoveToggle" type="button" title="移動モード（押した物をドラッグで動かす。もう一度押すか Esc で終了）" aria-label="移動モード" aria-pressed="false"><i data-lucide="move"></i></button>
+              <button class="mini-toggle" id="threeWalkToggle" type="button" title="歩いて見る（目の高さで中を歩く。もう一度押すか Esc で終わり）" aria-pressed="false"><i data-lucide="footprints"></i><span>歩く</span></button>
               <label class="light-select-label" title="3Dの絵柄">
                 <i data-lucide="palette"></i>
                 <select id="threeStyleSelect" aria-label="3Dの絵柄"></select>
@@ -575,6 +586,23 @@
             </div>
           </div>
           <canvas id="threeCanvas" aria-label="3D間取りプレビュー"></canvas>
+          <!-- 歩いて見るときの操作（歩いている間だけ出す） -->
+          <div class="walk-bar" id="walkBar" hidden>
+            <p class="walk-help"><span>ドラッグで見回す・床を押すとそこへ歩く</span><span class="walk-help-keys">WASD・矢印キーでも歩ける（Shiftで速く）</span></p>
+            <div class="walk-controls">
+              <label class="light-select-label" title="目の高さ">
+                <i data-lucide="eye"></i>
+                <select id="walkEyeSelect" aria-label="目の高さ"></select>
+              </label>
+              <label class="light-select-label walk-fov" title="画角（右ほど広く写る。ホイールでも変えられる）">
+                <i data-lucide="aperture"></i>
+                <input id="walkFovInput" type="range" min="20" max="100" step="1" aria-label="画角" />
+              </label>
+              <button class="mini-toggle" id="walkDownButton" type="button" title="下の階へ" aria-label="下の階へ"><i data-lucide="arrow-down-to-line"></i></button>
+              <button class="mini-toggle" id="walkUpButton" type="button" title="上の階へ" aria-label="上の階へ"><i data-lucide="arrow-up-to-line"></i></button>
+              <button class="mini-toggle" id="walkExitButton" type="button" title="歩くのをやめて、前の視点に戻る（Esc）"><i data-lucide="x"></i><span>終わる</span></button>
+            </div>
+          </div>
         </section>
       </main>
     </div>

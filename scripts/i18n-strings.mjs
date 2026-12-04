@@ -13,7 +13,7 @@ export const I18N_SOURCES = [
   'src/main.ts', 'src/furniture-catalog.ts', 'src/furniture-more.ts', 'src/templates.ts', 'src/surfaces.ts',
   'src/wall-styles.ts', 'src/plan-style.ts', 'src/three-style.ts', 'src/opening-shapes.ts', 'src/roof-shapes.ts',
   'src/free-shapes.ts', 'src/stairs.ts', 'src/persistence.ts', 'src/template-floors.ts', 'src/selection.ts',
-  'src/floor-editing.ts', 'src/furniture-shapes.ts', 'src/furniture-models.ts',
+  'src/floor-editing.ts', 'src/furniture-shapes.ts', 'src/furniture-models.ts', 'src/walk.ts',
 ];
 // 訳さない物を書いた所（プロパティの名前）と、関数に渡す引数（番号の引数だけ訳さない。-1 は全部）
 const SKIP_PROPS = new Set(['keywords', 'search']);
