@@ -851,7 +851,7 @@ npm.cmd run dev
 ### 2026年12月4日
 
 - 3Dの中を、人の目の高さで歩いて見られるようにしました（3Dの上の「歩く」）。ドラッグで見回し、床を押すとそこへ歩きます。WASD・矢印キーでも歩けます。壁は通り抜けず、ドアの所は通れます。目の高さ（床に座る〜天井の近く）と画角を変えられ、2Dには歩いている所と見ている向きが出ます（ドラッグでも動かせます）。Esc で前の視点に戻ります
-- 画面の見た目をすっきりさせました。ボタンや欄の角の丸み、すりガラスのぼかし、ふわっとした影をやめ、角の立った線で分けます
+- 画面の見た目をすっきりさせました。すりガラスのぼかしと、ふわっとした影をやめ、浮かぶメニューは線で分けます
 
 ### 2026年11月24日
 
@@ -1985,7 +1985,7 @@ The same history as "更新履歴" in the app, newest first.
 ### 2026-12-04
 
 - You can now walk through the 3D view at eye level (Walk, above the 3D view). Drag to look around and press the floor to walk there, or use WASD or the arrow keys. Walls stop you, and doorways let you through. You can change the eye height (from sitting on the floor to near the ceiling) and the field of view, and the 2D plan shows where you are and which way you face (you can drag it too). Esc returns to the previous view
-- Cleaner look: buttons and panels now have square corners, with no frosted-glass blur or soft shadows, and are set apart by plain lines
+- Cleaner look: no more frosted-glass blur or soft shadows, and floating menus are set apart by plain lines
 
 ### 2026-11-24
 
