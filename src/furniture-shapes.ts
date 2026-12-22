@@ -4,7 +4,42 @@
 
 export type Point2 = [number, number];
 
-import { MORE_MOUNTED_KINDS, MORE_PART_KINDS, isMorePartKind, moreFurnitureParts } from "./furniture-more.ts";
+import type { FurnitureKind } from "./furniture-catalog.ts";
+import { MORE_DEFS, MORE_MOUNTED_KINDS, MORE_PART_KINDS, isMorePartKind, moreFurnitureParts } from "./furniture-more.ts";
+import { isFreeShapeKind } from "./free-shapes.ts";
+import { STAIR_KINDS } from "./stairs.ts";
+
+// 倒す向きは平面上で回転・反転する前の家具を基準にする。w, h はいつも今の設置範囲。
+// 倒して縦になった寸法だけ別に持てば、倒した後のサイズ変更も引き継いで起こせる。
+export interface FurnitureTilt {
+  direction: "left" | "right" | "front" | "back";
+  thickness: number;
+}
+
+const NO_TILT = new Set<FurnitureKind>([
+  ...STAIR_KINDS, "stairsDown", "person", "fallenPerson", "image", "paint", "footprints", "brokenGlass", "bloodPool",
+  "evidenceMarker", "wallCrack", "collapsedWall", "wallHole", "bulletHoles", "tendrils",
+]);
+
+export function canTiltFurniture(kind: FurnitureKind): boolean {
+  return !NO_TILT.has(kind) && !isFreeShapeKind(kind) && !(isMorePartKind(kind) && MORE_DEFS[kind].group === "creatures");
+}
+
+export function normalizeFurnitureTilt(kind: FurnitureKind, tilt?: FurnitureTilt): FurnitureTilt | undefined {
+  if (!tilt || !canTiltFurniture(kind) || !Number.isFinite(tilt.thickness) || tilt.thickness <= 0) return undefined;
+  const { direction, thickness } = tilt;
+  if (direction === "left" || direction === "right" || direction === "front" || direction === "back") return { direction, thickness };
+  return undefined;
+}
+
+export function fallsSideways(direction: FurnitureTilt["direction"]): boolean {
+  return direction === "left" || direction === "right";
+}
+
+export function uprightFootprint({ w, h, tilt }: { w: number; h: number; tilt?: FurnitureTilt }): { w: number; h: number } {
+  if (!tilt) return { w, h };
+  return fallsSideways(tilt.direction) ? { w: tilt.thickness, h } : { w, h: tilt.thickness };
+}
 
 // ---- 部品で組む家具・設備（和風の家具・鳥居・学校やお店の設備・遊具など） ----
 // 部品（箱・円柱・輪・横倒しの円柱・楕円体・傾けた板）の上から見た形と高さを共有する。

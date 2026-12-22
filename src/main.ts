@@ -39,8 +39,10 @@ import {
   PERSON_HEIGHT, PERSON_PRESETS, POSTURES, editablePersonPose, normalizePersonPose, personDesign, personLayout, personOutline, personRefSize, presetPose, reachHandle,
   type LimbAngles, type PersonLayout, type PersonPose, type Point2, type Posture, type StoneSlab, type TrunkAngles,
   PART_MATERIALS, furnitureParts, isPartKind, partSpan, tintedPartMaterials,
+  canTiltFurniture, fallsSideways, normalizeFurnitureTilt, type FurnitureTilt,
 } from "./furniture-shapes";
-import { buildFurnitureModel } from "./furniture-models";
+import { MAX_FURNITURE_HEIGHT, buildFurnitureModel, hasSeparateBodyHeight, minimumFurnitureHeight, setFurnitureTilt } from "./furniture-models";
+import { drawFurnitureProjection } from "./furniture-projection";
 import { buildOpeningModel } from "./opening-models";
 import {
   BROKEN_CUT_MARGIN, DOOR_COLORS, DOOR_STYLES, brokenCutRange, brokenHoleEdges, brokenHoleSpan, brokenRubble, brokenTopAt, doorStyleInfo, doubleLeaves, gateSlats, isBrokenStyle, isDoorStyle, panelBars, panelThickness, slidingPanels, trackOffset,
@@ -136,8 +138,10 @@ interface Furniture {
   symbol?: number;
   // 階段（直階段・折り返し階段）: 下を床まで埋めた形（3D）。下をあけた標準の形のときは持たない
   solid?: boolean;
-  // 木やフェンスなど、高さを変えられる家具の高さ cm。標準の高さのときは持たない
+  // 立てたときの高さ cm。標準の高さのときは持たない
   height?: number;
+  bodyHeight?: number;
+  tilt?: FurnitureTilt;
   // 番号の印に書く文字（番号）。番号の印だけが持つ
   markerLabel?: string;
   // 足跡: なぞった道すじ（家具の中心が原点、幅・奥行に対する割合）と歩幅 cm（標準のときは持たない）
@@ -351,10 +355,8 @@ const MAX_TEXT_LENGTH = 500;
 // 椅子の背もたれ・枕など、向きを示す部分の塗り
 const SYMBOL_SHADE = "#dde4e2";
 const SYMBOL_PREVIEW_SIZE = 48;
-const MIN_FURNITURE_HEIGHT = 10;
 // 家具の幅・奥行のいちばん小さい値（cm）。スマホ・メモなどの小物もそのままの大きさにできる
 const MIN_FURNITURE_SIZE = 1;
-const MAX_FURNITURE_HEIGHT = 3000;
 // 草地の3Dに生やす草の束の密度と、1つの床あたりの上限（重くしすぎない）
 const GRASS_TUFTS_PER_M2 = 70;
 const GRASS_MAX_TUFTS = 7000;
@@ -1045,8 +1047,10 @@ function normalizeEntity(value: unknown): Entity {
         brush: finite(entity.brush) ? clamp(Math.round(entity.brush!), 1, MAX_BRUSH) : DEFAULT_BRUSH,
         filled: entity.filled === true ? true : undefined,
       } : {}),
+      tilt: normalizeFurnitureTilt(entity.kind, entity.tilt),
+      bodyHeight: hasSeparateBodyHeight(entity.kind) && finite(entity.bodyHeight) ? clamp(roundTenth(entity.bodyHeight!), 1, MAX_FURNITURE_HEIGHT) : undefined,
       height: FURNITURE_DEFS[entity.kind].height !== undefined && finite(entity.height)
-        ? clamp(Math.round(entity.height!), isPartKind(entity.kind) ? 1 : MIN_FURNITURE_HEIGHT, MAX_FURNITURE_HEIGHT)
+        ? clamp(roundTenth(entity.height!), minimumFurnitureHeight(entity.kind), MAX_FURNITURE_HEIGHT)
         : undefined,
     };
   }
@@ -3068,12 +3072,14 @@ function setupSelectionPanel(): void {
   }
   document.querySelector("#planSelectionDock")?.addEventListener("click", () => setSelectionOnPlan(false));
   document.querySelector("#propertiesBackButton")?.addEventListener("click", () => setSelectionOnPlan(false));
+  const togglePhoneSheet = () => {
+    phoneSheetOpen = !phoneSheetOpen;
+    placePropertiesPanel();
+    const selection = selectedEntities();
+    if (selection.length === 1 && selection[0].type === "furniture" && revealFurnitureOnPhone(selection[0])) render2d();
+  };
   document.querySelector("#planSelectionCollapse")?.addEventListener("click", () => {
-    if (window.matchMedia(PHONE_QUERY).matches) {
-      phoneSheetOpen = !phoneSheetOpen;
-      placePropertiesPanel();
-      return;
-    }
+    if (isPhoneLayout()) return togglePhoneSheet();
     selectionPanelPlace.collapsed = !selectionPanelPlace.collapsed;
     saveSelectionPanelPlace();
     placePropertiesPanel();
@@ -3105,12 +3111,33 @@ function setupSelectionPanel(): void {
   // スマホでは、見出しの行のどこを押しても開く・たたむ
   bar?.addEventListener("click", (event) => {
     if (!window.matchMedia(PHONE_QUERY).matches || (event.target as HTMLElement).closest("button")) return;
-    phoneSheetOpen = !phoneSheetOpen;
-    placePropertiesPanel();
+    togglePhoneSheet();
   });
   // 2Dの欄の大きさが変わったら、はみ出さないように置き直す
   if (panel) new ResizeObserver(() => positionSelectionPanel()).observe(panel.parentElement ?? panel);
   window.matchMedia(WIDE_LAYOUT_QUERY).addEventListener("change", placePropertiesPanel);
+}
+
+// スマホで設定を開くときや向きを変えたとき、選んだ家具が下の欄に隠れない分だけ図をずらす。
+// 収まらないほど大きければ、倍率を保ったまま中央に寄せる。
+function revealFurnitureOnPhone(item: Furniture): boolean {
+  if (!phoneSheetOpen || !isPhoneLayout() || viewMode === "three") return false;
+  const sheet = document.querySelector<HTMLElement>("#planSelection");
+  if (!sheet || sheet.hidden) return false;
+  const canvas = planCanvas.getBoundingClientRect();
+  const height = Math.min(canvas.bottom, sheet.getBoundingClientRect().top) - canvas.top;
+  if (height <= 0 || !canvas.width) return false;
+  const bounds = entityBox(item);
+  const shift = (start: number, size: number, offset: number, space: number) => {
+    const center = (start + size / 2) * view.zoom + offset;
+    const inset = Math.min(space / 2, size * view.zoom / 2 + 16);
+    return clamp(center, inset, space - inset) - center;
+  };
+  const dx = shift(bounds.x, bounds.w, view.x, canvas.width);
+  const dy = shift(bounds.y, bounds.h, view.y, height);
+  view.x += dx;
+  view.y += dy;
+  return dx !== 0 || dy !== 0;
 }
 
 // スマホの幅（2Dの欄がせまい）では、左の欄（引き出し）だけに出す
@@ -7878,6 +7905,12 @@ function bindImageEditor(item: Furniture): void {
 }
 
 function drawFurnitureSymbol(kind: FurnitureKind, w: number, h: number, symbol = 0, item?: Furniture, fromAbove = false): void {
+  if (item?.tilt) {
+    const { height, tilt } = item;
+    const key = JSON.stringify([kind, w, h, height, tilt, symbol]);
+    drawFurnitureProjection(ctx, key, () => buildFurnitureModel({ kind, w, h, height, tilt, symbol }, false), solidColor(item.color));
+    return;
+  }
   if (kind === "image") {
     drawImageItem(w, h, item);
     return;
@@ -8914,7 +8947,9 @@ function worldToFurnitureLocal(item: Furniture, point: Point): Point2 {
   return [item.flip ? -x : x, y];
 }
 
-const roundTenth = (value: number) => Math.round(value * 10) / 10;
+function roundTenth(value: number): number {
+  return Math.round(value * 10) / 10;
+}
 
 // 人の姿勢を変える。範囲（幅・奥行）を新しい形にぴったり合わせ、腰の位置は動かさない。scale は実物大に対する大きさ
 function setPersonPose(item: Furniture, pose: PersonPose, scale = personLayoutOf(item).scale): void {
@@ -11849,8 +11884,8 @@ function addFurniture3d(furnitureItem: Furniture, center: Point, yBase: number, 
     else applyPaintTexture(group, furnitureItem);
   } else {
     // 形を決める値が同じ家具は、作り置きを写して使う（リアルの絵柄では材質を変えるので分ける）
-    const { kind, w, h, color, color3d, rise, height, symbol, path, holes, stride, brush, density, pose, solid } = options;
-    const key = JSON.stringify([threeStyle === "real", kind, w, h, color, color3d, rise, height, symbol, path, holes, stride, brush, density, pose, postless, solid]);
+    const { kind, w, h, color, color3d, rise, height, bodyHeight, tilt, symbol, path, holes, stride, brush, density, pose, solid } = options;
+    const key = JSON.stringify([threeStyle === "real", kind, w, h, color, color3d, rise, height, bodyHeight, tilt, symbol, path, holes, stride, brush, density, pose, postless, solid]);
     group = cachedModel(`furniture:${key}`, () => buildFurnitureModel(options));
   }
   placeFurniture3d(group, furnitureItem, center, yBase);
@@ -12994,13 +13029,14 @@ function renderPropertiesPanel(): void {
   ).join("");
   const defaultHeight = FURNITURE_DEFS[selectedFurniture.kind].height;
   const duplicateStair = isStair(selectedFurniture) && stairsBelow(state.floors, state.activeFloor).some((item) => sameStairPlacement(selectedFurniture, item));
-  const minimumHeight = isPartKind(selectedFurniture.kind) ? 1 : MIN_FURNITURE_HEIGHT;
+  const minimumHeight = minimumFurnitureHeight(selectedFurniture.kind);
   const markerRow = selectedFurniture.kind === "evidenceMarker"
     ? `<label>番号（印に書く文字。${MAX_MARKER_LABEL}文字まで）<input id="markerLabelInput" value="${escapeHtml(selectedFurniture.markerLabel ?? "")}" maxlength="${MAX_MARKER_LABEL}" autocomplete="off" /></label>`
     : "";
-  const heightRow = defaultHeight !== undefined && !PLAN_EDITION
-    ? `<label>高さ cm<input id="furnitureHeightInput" type="number" min="${minimumHeight}" max="${MAX_FURNITURE_HEIGHT}" step="${isPartKind(selectedFurniture.kind) ? 1 : 10}" value="${selectedFurniture.height ?? defaultHeight}" ${placementDisabled} /></label>`
-    : "";
+  const height = selectedFurniture.height ?? defaultHeight ?? selectedFurniture.bodyHeight;
+  const heightRow = PLAN_EDITION ? "" : selectedFurniture.tilt
+    ? `<label>${fallsSideways(selectedFurniture.tilt.direction) ? "起こしたときの幅 cm" : "起こしたときの奥行 cm"}<input id="furnitureThicknessInput" type="number" min="${MIN_FURNITURE_SIZE}" step="1" value="${selectedFurniture.tilt.thickness}" ${placementDisabled} /></label>`
+    : height === undefined ? "" : `<label>高さ cm<input id="furnitureHeightInput" type="number" min="${minimumHeight}" max="${MAX_FURNITURE_HEIGHT}" step="${minimumHeight}" value="${height}" ${placementDisabled} /></label>`;
   // 2Dの記号だけのデザインは、3Dが標準の形のままになることを名前に添える
   const only2d = FURNITURE_VARIANTS_2D_ONLY[selectedFurniture.kind] ?? [];
   const symbolLabels = ["標準", ...(SYMBOL_VARIANTS[selectedFurniture.kind] ?? []).map((variant, index) => (only2d.includes(index + 1) ? `${variant.label}（2Dの記号のみ・3Dは標準）` : variant.label))];
@@ -13011,15 +13047,13 @@ function renderPropertiesPanel(): void {
         ${lockRow}
         <p class="empty-state">画像</p>
         ${imageEditorHtml(selectedFurniture, placementDisabled)}
-        <label>回転（R: 90° / Shift+R: 15°）<input id="furnitureRotationInput" type="number" step="5" value="${selectedFurniture.rotation}" ${placementDisabled} /></label>
-        <label class="check"><input id="furnitureFlipInput" type="checkbox" ${selectedFurniture.flip ? "checked" : ""} ${placementDisabled} /> 左右反転（Fキー）</label>
+        ${furnitureOrientationHtml(selectedFurniture, placementDisabled)}
         ${orderRowHtml()}
       </div>`;
     bindEntityLock(selectedFurniture);
     bindOrderButtons(selectedFurniture);
     bindImageEditor(selectedFurniture);
-    bindNumber("#furnitureRotationInput", (value) => (selectedFurniture.rotation = value % 360));
-    bindCheckbox("#furnitureFlipInput", (checked) => (selectedFurniture.flip = checked));
+    bindFurnitureOrientation(selectedFurniture);
     return;
   }
   // 見た目だけの設定なので、配置を固定していても選べる
@@ -13037,7 +13071,8 @@ function renderPropertiesPanel(): void {
       <label>種類
         <select id="furnitureKindInput" ${placementDisabled}>${kindOptions}</select>
       </label>
-      ${duplicateStair ? `<button type="button" class="prop-button" id="useLowerStairButton" title="この階の重複した階段を削除し、下階の階段を2Dに表示します。取り消し可能です" ${placementDisabled}><i data-lucide="arrow-down-to-line"></i>下階の階段表示に切り替え</button>` : ""}
+      ${duplicateStair ? `<button type="button" class="prop-button" id="useLowerStairButton" title="この階の重複した階段を削除し、下階の階段を2Dに表示します。取り消し可能です" ${placementDisabled}><i data-furniture-icon="arrow-down-to-line"></i>下階の階段表示に切り替え</button>` : ""}
+      ${furnitureTiltHtml(selectedFurniture, placementDisabled)}
       ${symbolPicker}
       <div class="two-col">
         <label>幅 cm<input id="furnitureWInput" type="number" min="${MIN_FURNITURE_SIZE}" step="1" value="${selectedFurniture.w}" ${placementDisabled} /></label>
@@ -13049,8 +13084,7 @@ function renderPropertiesPanel(): void {
       ${selectedFurniture.kind === "footprints" ? footprintEditorHtml(selectedFurniture, placementDisabled) : ""}
       ${selectedFurniture.kind === "brokenGlass" ? shardEditorHtml(selectedFurniture, placementDisabled) : ""}
       ${isFreeShapeKind(selectedFurniture.kind) ? freeShapeEditorHtml(selectedFurniture, placementDisabled) : ""}
-      <label>回転（R: 90° / Shift+R: 15°）<input id="furnitureRotationInput" type="number" step="5" value="${selectedFurniture.rotation}" ${placementDisabled} /></label>
-      <label class="check"><input id="furnitureFlipInput" type="checkbox" ${selectedFurniture.flip ? "checked" : ""} ${placementDisabled} /> 左右反転（Fキー）</label>
+      ${furnitureOrientationHtml(selectedFurniture, placementDisabled)}
       ${hasStairBase(selectedFurniture.kind) && !PLAN_EDITION ? `<label class="check"><input id="stairSolidInput" type="checkbox" ${selectedFurniture.solid ? "checked" : ""} /> 階段の下を埋める（3Dで、床まで詰まった形）</label>` : ""}
       ${orderRowHtml()}
       ${colorField("furnitureColorInput", "色 2D", selectedFurniture.color ?? MARK_FILLS[selectedFurniture.kind] ?? INK)}
@@ -13067,11 +13101,12 @@ function renderPropertiesPanel(): void {
     commitState();
     redrawAll();
   });
-  if (duplicateStair) createIcons({ icons });
   bindSelect("#furnitureKindInput", (value) => {
     const kind = value as FurnitureKind;
     const def = FURNITURE_DEFS[kind];
     selectedFurniture.kind = kind;
+    delete selectedFurniture.tilt;
+    delete selectedFurniture.bodyHeight;
     selectedFurniture.w = def.w;
     selectedFurniture.h = def.h;
     delete selectedFurniture.path;
@@ -13089,9 +13124,13 @@ function renderPropertiesPanel(): void {
   if (selectedFurniture.kind === "brokenGlass") bindShardEditor(selectedFurniture);
   if (isFreeShapeKind(selectedFurniture.kind)) bindFreeShapeEditor(selectedFurniture);
   bindNumber("#furnitureHeightInput", (value) => {
-    const height = clamp(Math.round(value), minimumHeight, MAX_FURNITURE_HEIGHT);
-    if (height === defaultHeight) delete selectedFurniture.height;
+    const height = clamp(roundTenth(value), minimumHeight, MAX_FURNITURE_HEIGHT);
+    if (defaultHeight === undefined) selectedFurniture.bodyHeight = height;
+    else if (height === defaultHeight) delete selectedFurniture.height;
     else selectedFurniture.height = height;
+  });
+  bindNumber("#furnitureThicknessInput", (value) => {
+    if (selectedFurniture.tilt) selectedFurniture.tilt.thickness = Math.max(MIN_FURNITURE_SIZE, roundTenth(value));
   });
   propertiesPanel.querySelectorAll<HTMLButtonElement>(".symbol-option").forEach((button) => {
     const symbol = Number(button.dataset.symbol);
@@ -13105,8 +13144,7 @@ function renderPropertiesPanel(): void {
   });
   bindNumber("#furnitureWInput", (value) => (selectedFurniture.w = Math.max(MIN_FURNITURE_SIZE, roundTenth(value))));
   bindNumber("#furnitureHInput", (value) => (selectedFurniture.h = Math.max(MIN_FURNITURE_SIZE, roundTenth(value))));
-  bindNumber("#furnitureRotationInput", (value) => (selectedFurniture.rotation = value % 360));
-  bindCheckbox("#furnitureFlipInput", (checked) => (selectedFurniture.flip = checked));
+  bindFurnitureOrientation(selectedFurniture);
   // 見た目だけの設定なので、配置を固定していても変えられる
   bindCheckbox("#stairSolidInput", (checked) => {
     if (checked) selectedFurniture.solid = true;
@@ -13114,6 +13152,62 @@ function renderPropertiesPanel(): void {
   });
   bindColor("#furnitureColorInput", (value) => (selectedFurniture.color = value));
   bindColor("#furnitureColor3dInput", (value) => (selectedFurniture.color3d = value));
+}
+
+const TILT_LABELS = { upright: "起こす", left: "左", right: "右", front: "前", back: "後ろ" };
+type TiltChoice = keyof typeof TILT_LABELS;
+
+// 左右反転が掛かっているときも、「左」を押せば回転前の図の左に倒れる。
+function tiltChoice(direction: TiltChoice, flip?: boolean): TiltChoice {
+  if (flip && (direction === "left" || direction === "right")) return direction === "left" ? "right" : "left";
+  return direction;
+}
+
+function furnitureTiltHtml(item: Furniture, disabled: string): string {
+  if (!canTiltFurniture(item.kind)) return "";
+  const current = tiltChoice(item.tilt?.direction ?? "upright", item.flip);
+  return `<div class="symbol-picker">
+      <span>倒す向き</span>
+      <div class="tilt-options" role="group" aria-label="倒す向き">
+        ${Object.entries(TILT_LABELS).map(([value, label]) => `<button type="button" class="prop-button" data-furniture-tilt="${value}" aria-pressed="${value === current}" ${disabled}>${label}</button>`).join("")}
+      </div>
+    </div>`;
+}
+
+function furnitureOrientationHtml(item: Furniture, disabled: string): string {
+  return `<div class="symbol-picker">
+      <label for="furnitureRotationInput">回転（R: 90° / Shift+R: 15°）</label>
+      <div class="furniture-rotation">
+        <button type="button" class="prop-button" data-furniture-turn="-90" aria-label="左に90°回転" title="左に90°回転" ${disabled}><i data-furniture-icon="rotate-ccw"></i>90°</button>
+        <input id="furnitureRotationInput" type="number" step="5" value="${item.rotation}" ${disabled} />
+        <button type="button" class="prop-button" data-furniture-turn="90" aria-label="右に90°回転" title="右に90°回転" ${disabled}><i data-furniture-icon="rotate-cw"></i>90°</button>
+      </div>
+    </div>
+    <label class="check"><input id="furnitureFlipInput" type="checkbox" ${item.flip ? "checked" : ""} ${disabled} /> 左右反転（Fキー）</label>`;
+}
+
+function bindFurnitureOrientation(item: Furniture): void {
+  createIcons({ icons, nameAttr: "data-furniture-icon" });
+  bindNumber("#furnitureRotationInput", (value) => {
+    item.rotation = value % 360;
+    revealFurnitureOnPhone(item);
+  });
+  bindCheckbox("#furnitureFlipInput", (checked) => (item.flip = checked));
+  for (const angle of [-90, 90]) {
+    bindButton(`[data-furniture-turn="${angle}"]`, () => {
+      rotateEntity(item, angle);
+      revealFurnitureOnPhone(item);
+    });
+  }
+  propertiesPanel.querySelectorAll<HTMLButtonElement>("[data-furniture-tilt]").forEach((button) => {
+    button.addEventListener("click", () => {
+      if (isLocked(item) || button.getAttribute("aria-pressed") === "true") return;
+      setFurnitureTilt(item, tiltChoice(button.dataset.furnitureTilt as TiltChoice, item.flip));
+      revealFurnitureOnPhone(item);
+      commitState();
+      redrawAll();
+    });
+  });
 }
 
 // 色の欄。見本から選ぶか、カラーコードを入れる。末尾に2桁足すと透明度（00で透明〜ffで不透明。#2775d180 で半分透ける）。

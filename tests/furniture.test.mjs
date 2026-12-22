@@ -5,9 +5,10 @@ import { FURNITURE_DEFS, FURNITURE_VARIANTS, FURNITURE_VARIANTS_2D_ONLY } from '
 import {
   PERSON_HEIGHT, PERSON_PRESETS, bloodShape, evidenceMarkerShape, footprintPathTrail, footprintTrail, glassShards, markerTextSize, normalizePersonPose,
   JAPANESE_KINDS, MOUNTED_PART_KINDS, PART_KINDS, furnitureParts, furniturePartTop, partSpan,
+  canTiltFurniture, normalizeFurnitureTilt,
   partTop, personLayout, personOutline, personRefSize, presetPose, reachHandle, rockShapes, rockVertexHeights, shardMargin, shardPieces, shardTrail,
 } from '../src/furniture-shapes.ts';
-import { buildFurnitureModel } from '../src/furniture-models.ts';
+import { buildFurnitureModel, setFurnitureTilt } from '../src/furniture-models.ts';
 import {
   FREE_AREA_KINDS, FREE_LINE_KINDS, bandOutline, freeBand, freeCenterLine, freeLineWidth, freeMargin, freeOutline, freePathPoints, freePond, isAlwaysFreeKind,
 } from '../src/free-shapes.ts';
@@ -197,6 +198,72 @@ test('merging parts keeps the same model geometry bounds', () => {
 
 test('invalid dimensions fail instead of producing corrupt geometry', () => {
   for (const w of [0, -20, NaN, Infinity]) assert.throws(() => buildFurnitureModel({ kind: 'chair', w, h: 40 }));
+});
+
+function modelBounds(item, optimize = true) {
+  const group = buildFurnitureModel(item, optimize);
+  const bounds = new THREE.Box3().setFromObject(group, true);
+  dispose(group);
+  return bounds;
+}
+
+test('tipping in any direction preserves placement, design, and original dimensions when stood up', () => {
+  for (const [kind, details] of [
+    ['fridge', { symbol: 1 }], ['shelf', { symbol: 1 }], ['bicycle', {}], ['locker', { height: 215 }],
+    ['fan', { height: 110 }], ['airConditioner', {}], ['ceilingLight', { height: 270 }],
+  ]) {
+    const { w, h } = FURNITURE_DEFS[kind];
+    const item = { kind, x: -w / 2, y: -h / 2, w, h, rotation: 35, flip: true, ...details };
+    const upright = { ...item };
+    const bounds = modelBounds(item);
+    const length = Math.round((bounds.max.y - bounds.min.y) * 1000) / 10;
+    for (const direction of ['left', 'front', 'right', 'back']) {
+      setFurnitureTilt(item, direction);
+      const side = ['left', 'right'].includes(direction);
+      assert.deepEqual([item.w, item.h, item.tilt.thickness], side ? [length, h, w] : [w, length, h], kind);
+      assert.ok(Math.abs(item.x + item.w / 2) < 1e-6 && Math.abs(item.y + item.h / 2) < 1e-6, kind);
+      const box = modelBounds(item), raw = modelBounds(item, false);
+      assert.ok(Math.abs(box.min.y) < 1e-5, kind + ' rests on the floor');
+      assert.ok(box.min.distanceTo(raw.min) < 1e-5 && box.max.distanceTo(raw.max) < 1e-5, kind);
+      const axis = side ? 'x' : 'z';
+      assert.ok(Math.abs(box.min[axis] + length / 200) < 1e-5 && Math.abs(box.max[axis] - length / 200) < 1e-5, kind);
+    }
+    setFurnitureTilt(item, 'upright');
+    assert.deepEqual(item, upright, kind);
+  }
+});
+
+test('resize while lying down changes the corresponding upright dimensions without moving ceiling mounts', () => {
+  const shelf = { kind: 'shelf', w: 90, h: 30, x: 20, y: 40 };
+  setFurnitureTilt(shelf, 'right');
+  Object.assign(shelf, { w: 205, h: 50 });
+  shelf.tilt.thickness = 80;
+  setFurnitureTilt(shelf, 'back');
+  assert.deepEqual([shelf.w, shelf.h, shelf.tilt.thickness], [80, 205, 50]);
+  setFurnitureTilt(shelf, 'upright');
+  assert.deepEqual([shelf.w, shelf.h], [80, 50]);
+  assert.ok(Math.abs(modelBounds(shelf).max.y - 2.05) < 1e-5);
+  setFurnitureTilt(shelf, 'front');
+  assert.equal(shelf.h, 205);
+
+  const light = { kind: 'ceilingLight', w: 50, h: 50, x: 5, y: 5 };
+  setFurnitureTilt(light, 'left');
+  light.w = 24;
+  setFurnitureTilt(light, 'upright');
+  const box = modelBounds(light);
+  assert.ok(Math.abs(box.max.y - 2.6) < 1e-5 && Math.abs(box.min.y - 2.36) < 1e-5);
+});
+
+test('old, invalid and unsupported tilt data loads upright', () => {
+  const valid = { direction: 'left', thickness: 50 };
+  assert.deepEqual(normalizeFurnitureTilt('chair', { ...valid, extra: true }), valid);
+  for (const tilt of [undefined, null, {}, { ...valid, direction: 'diagonal' }, ...[0, -2, '50', NaN, Infinity].map(thickness => ({ ...valid, thickness }))]) {
+    assert.equal(normalizeFurnitureTilt('chair', tilt), undefined);
+  }
+  for (const kind of ['paint', 'image', 'person', 'stairs', 'footprints', 'wallHole', 'rug', 'river']) {
+    assert.equal(canTiltFurniture(kind), false, kind);
+    assert.equal(normalizeFurnitureTilt(kind, valid), undefined, kind);
+  }
 });
 
 test('trees, rocks, fences and garden lights reach the requested height', () => {

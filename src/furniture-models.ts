@@ -13,6 +13,7 @@ import {
   CHALK_WIDTH, bloodShape, evidenceMarkerShape, footprintPieces, markerTextureSpan, personDesign, personLayout, personOutline, shardPieces,
   type PersonPart, type PersonPose, type StoneSlab,
   PART_MATERIALS, furnitureParts, isMountedPartKind, isPartKind, partRise, tintedPartMaterials,
+  canTiltFurniture, fallsSideways, uprightFootprint, type FurnitureTilt,
 } from "./furniture-shapes.ts";
 import {
   railwayMetrics, defaultFreePath, freeCenterLine, freeFlowerBed, freeHoleOutlines, freeHolePoints, freeLawn, freeLineWidth, freeOutline, freePathPoints, freePond, freePosts,
@@ -30,8 +31,11 @@ export interface FurnitureModelOptions {
   color?: string;
   color3d?: string;
   rise?: number;
-  // 高さを変えられる種類（木・フェンスなど）の高さ cm。省略時は種類ごとの標準
+  // 立てたときの高さ cm。省略時は種類・デザインごとの標準
   height?: number;
+  // 横倒しで長さを変えた固定寸法の家具や壁・天井の設備。本体の長さは取付高さと別に持つ。
+  bodyHeight?: number;
+  tilt?: FurnitureTilt;
   // 別デザインの番号（1から）。2Dの記号と同じ番号で、3Dも同じデザインになる
   symbol?: number;
   // 階段（直階段・折り返し階段）: 下を床まで埋めた形にする。標準は、段の下を斜めの板にして下をあけた形
@@ -623,11 +627,94 @@ function stairFlightBody(m: Model, start: Position, angle: number, run: number, 
   m.mesh(geometry, start, material);
 }
 
+export const MAX_FURNITURE_HEIGHT = 3000;
+
+export function minimumFurnitureHeight(kind: FurnitureKind): number {
+  return isPartKind(kind) || FURNITURE_DEFS[kind].height === undefined ? 1 : 10;
+}
+
+export function hasSeparateBodyHeight(kind: FurnitureKind): boolean {
+  return isMountedPartKind(kind) || (FURNITURE_DEFS[kind].height === undefined && canTiltFurniture(kind));
+}
+
+// 壁掛けの物は床からの高さを含めず、本体の長さだけを使う。
+function measureBodyHeight(item: FurnitureModelOptions): number {
+  const model = buildFurnitureModel(item, false);
+  const bounds = new THREE.Box3().setFromObject(model, true);
+  // 頂点の座標は単精度なので、0.5mmの境目に生じる微小な誤差を除いてから丸める。
+  return Math.max(1, Math.round((bounds.max.y - bounds.min.y) * 1000 + 1e-4) / 10);
+}
+
+// 設置範囲の中心を動かさずに、元の高さと幅または奥行を入れ替える。
+export function setFurnitureTilt(item: FurnitureModelOptions & { x: number; y: number }, direction: FurnitureTilt["direction"] | "upright"): void {
+  if (!canTiltFurniture(item.kind) || direction === (item.tilt?.direction ?? "upright")) return;
+  const { w, h } = uprightFootprint(item);
+  const centerX = item.x + item.w / 2, centerY = item.y + item.h / 2;
+  const length = item.tilt ? (fallsSideways(item.tilt.direction) ? item.w : item.h) : measureBodyHeight(item);
+  if (direction === "upright") {
+    delete item.tilt;
+    item.w = w;
+    item.h = h;
+    // 倒した状態で長さを変えていたら、起こしたときの高さに反映する。
+    if (hasSeparateBodyHeight(item.kind)) {
+      delete item.bodyHeight;
+      if (length !== measureBodyHeight(item)) item.bodyHeight = clamp(length, 1, MAX_FURNITURE_HEIGHT);
+    } else if (length !== measureBodyHeight(item)) {
+      item.height = clamp(length, minimumFurnitureHeight(item.kind), MAX_FURNITURE_HEIGHT);
+      if (item.height === FURNITURE_DEFS[item.kind].height) delete item.height;
+    }
+  } else {
+    const side = fallsSideways(direction);
+    item.tilt = { direction, thickness: side ? w : h };
+    item.w = side ? length : w;
+    item.h = side ? h : length;
+  }
+  item.x = centerX - item.w / 2;
+  item.y = centerY - item.h / 2;
+}
+
 export function buildFurnitureModel(item: FurnitureModelOptions, optimize = true): THREE.Group {
   if (!Number.isFinite(item.w) || !Number.isFinite(item.h) || item.w <= 0 || item.h <= 0) throw new Error("Invalid furniture dimensions");
+  if (!item.tilt) {
+    const model = buildUprightModel(item, optimize);
+    // 高さが決まっていた家具も、横倒しで伸ばした分を起こした後まで保つ。
+    if (item.bodyHeight !== undefined && hasSeparateBodyHeight(item.kind)) {
+      const box = new THREE.Box3().setFromObject(model, true);
+      // 天井や壁の設備は上端から下へ、床に置く物は下端から上へ伸ばす。
+      const mounted = isMountedPartKind(item.kind) || item.kind === "wallClock" || item.kind === "airConditioner";
+      const anchor = mounted ? box.max.y : box.min.y;
+      const height = Math.min(item.bodyHeight / 100, mounted ? anchor : Infinity);
+      model.scale.y = height / (box.max.y - box.min.y);
+      for (const part of model.children) part.position.y += anchor * (1 / model.scale.y - 1);
+    }
+    return model;
+  }
+  const { direction } = item.tilt;
+  const side = fallsSideways(direction);
+  if (!Number.isFinite(item.tilt.thickness) || item.tilt.thickness <= 0) throw new Error("Invalid furniture thickness");
+  const model = buildUprightModel({ ...item, ...uprightFootprint(item), tilt: undefined }, optimize);
+  // 余白を確保する見えない板を接地の判定から除く。脚や突起も含めた最下点を床に付ける。
+  for (const part of [...model.children]) {
+    if (part instanceof THREE.Mesh && !part.material.visible) model.remove(part);
+  }
+  if (side) model.rotation.z = (direction === "left" ? 1 : -1) * Math.PI / 2;
+  else model.rotation.x = (direction === "front" ? 1 : -1) * Math.PI / 2;
+  const bounds = new THREE.Box3().setFromObject(model, true);
+  const axis = side ? "x" : "z";
+  model.position.y = -bounds.min.y;
+  model.position[axis] = -(bounds.min[axis] + bounds.max[axis]) / 2;
+  // 平面上での回転と左右反転は、倒した後の全体に掛ける。
+  const group = new THREE.Group();
+  group.name = model.name;
+  group.scale[axis] = (side ? item.w : item.h) / 100 / (bounds.max[axis] - bounds.min[axis]);
+  group.add(model);
+  return group;
+}
+
+function buildUprightModel(item: FurnitureModelOptions, optimize: boolean): THREE.Group {
   const w = item.w / 100, d = item.h / 100;
   // 高さを指定できる種類では、いちばん高い所がちょうどこの高さになるように作る
-  const tall = clamp((item.height ?? FURNITURE_DEFS[item.kind].height ?? 100) / 100, 0.1, 30);
+  const tall = clamp(item.height ?? FURNITURE_DEFS[item.kind].height ?? 100, 10, MAX_FURNITURE_HEIGHT) / 100;
   const m = new Model(item.color3d ?? item.color);
   // 自由な形: なぞった道すじ（なければ決まった形の道すじ）から、2Dと同じ座標で作る
   if (isFreeShapeKind(item.kind) && (item.path || isAlwaysFreeKind(item.kind))) {
@@ -637,7 +724,7 @@ export function buildFurnitureModel(item: FurnitureModelOptions, optimize = true
   }
   // 部品で組む家具（和風の家具・鳥居・遊具など）。2Dの記号と同じ部品の並びから作る
   if (isPartKind(item.kind)) {
-    const height = clamp(item.height ?? FURNITURE_DEFS[item.kind].height!, 1, 3000);
+    const height = clamp(item.height ?? FURNITURE_DEFS[item.kind].height!, 1, MAX_FURNITURE_HEIGHT);
     const parts = furnitureParts(item.kind, item.w, item.h, height);
     const tinted = tintedPartMaterials(parts);
     for (const part of parts) {

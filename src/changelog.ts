@@ -8,6 +8,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-23",
+    items: [{
+      ja: "家具・設備を選んで「倒す向き」の左右・前後を押すと、その向きに90°倒れます。2Dの図も倒した形に変わり、「起こす」で元の姿勢に戻せます。回転の欄には、左右に90°ずつ回すボタンも付けました",
+      en: "Select furniture or a fixture and use Tip over to lay it on either side, its front or its back. The plan shows the new shape. Choose Upright to stand it up again. Two buttons beside the rotation angle turn the item 90° left or right.",
+    }, {
+      ja: "スマホで「選択中」を開いたときや家具の向きを変えたとき、家具が設定欄に隠れる場合は、見える位置まで2Dの図をずらします",
+      en: "On phones, the plan pans to keep the furniture in view when you open the Selection panel or turn or tip the item.",
+    }],
+  },
+  {
     date: "2026-12-04",
     items: [{
       ja: "3Dの中を、人の目の高さで歩いて見られるようにしました（3Dの上の「歩く」）。ドラッグで見回し、床を押すとそこへ歩きます。WASD・矢印キーでも歩けます。壁は通り抜けず、ドアの所は通れます。目の高さ（床に座る〜天井の近く）と画角を変えられ、2Dには歩いている所と見ている向きが出ます（ドラッグでも動かせます）。Esc で前の視点に戻ります",

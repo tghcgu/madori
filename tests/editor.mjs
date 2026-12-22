@@ -31,6 +31,7 @@ import { verifyFloorOrder } from './floor-order-editor.mjs';
 import { verifyRecoveredBackup, verifySaveFailure } from './recovery-editor.mjs';
 import { verifyRotatedHits } from './rotation-editor.mjs';
 import { verifyWalk } from './walk-editor.mjs';
+import { verifyFurnitureTilt } from './furniture-tilt-editor.mjs';
 
 const key = 'madori-quick-3d-plan';
 // 上のバーの新しいお知らせ（index.html の #newsNote の data-news）。ふだんのテストでは閉じたことにして、間取り専用版のお知らせなどを確かめる
@@ -281,6 +282,8 @@ try {
   assert.equal(await page.locator('#newsNote').isVisible(), false, 'a closed news item stays closed');
   await page.setViewportSize({ width: 1440, height: 1000 });
   assert.equal(await page.locator('vite-error-overlay').count(), 0);
+  await verifyFurnitureTilt({ open, plan, output });
+  if (!process.argv.includes('--furniture-tilt-only')) {
   await verifyUiExtras({ open, plan, output });
   if (!process.argv.includes('--ui-extras-only')) {
   await verifyWalk({ open, output });
@@ -1883,6 +1886,7 @@ try {
   await page.context().close();
   assert.deepEqual(errors, []);
   console.log('PASS: mobile canvas, layout and no browser errors');
+  }
   }
   }
   }

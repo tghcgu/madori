@@ -1872,6 +1872,34 @@ select:focus-visible {
   font-size: 12px;
 }
 
+.tilt-options,
+.furniture-rotation {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: 1.4fr repeat(4, 1fr);
+}
+
+.tilt-options .prop-button {
+  min-height: 34px;
+  padding: 4px 2px;
+}
+
+.property-grid .tilt-options button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.furniture-rotation {
+  grid-template-columns: 1fr 1.4fr 1fr;
+}
+
+.furniture-rotation input {
+  min-width: 0;
+  text-align: center;
+}
+
 .floor-vertices {
   display: grid;
   gap: 8px;

@@ -90,6 +90,7 @@ A browser-based floor plan editor that turns a 2D plan into an interactive 3D vi
 - 扉の種類の「壁の大穴」（壁を突き破ったような、ふちのぎざぎざな大きな穴。まわりにひび）と「崩れ落ちた壁」（上が崩れて低くなった壁）は、壁をぎざぎざに切り抜き、足もとにかけらを散らします。3Dでは向こうが見え、2Dでは残った壁・崩れたふちと、3Dと同じ所のかけらを描きます。どの種類の壁でも、その壁の見た目のまま崩れます（石垣・生け垣・竹垣・フェンスは、大穴なら穴の上と下に垣が残り、崩れ落ちた壁なら崩れた所が段々に低くなり、ガラスは透けるガラスのかけら。低い壁は高さの半分ほどまで崩れます）。一覧の「壁」と「建物の部分・工事」にもあります
 - 円、円弧、多角形を壁として3D化
 - 家具・設備を配置し、移動、サイズ変更、回転、左右反転。幅・奥行は1cm単位で決められます（小物も小さいまま。角のハンドルでも、小さな家具は細かく変わります）。壁の近くに置くと、背を壁に向けて壁に付きます（`Alt`を押しながら置くと付けません。人・小物・床に描く物などは付けません）
+- 家具・設備を選び、「倒す向き」で左右・前後に90°倒せます。「起こす」で元の姿勢に戻ります。中心は動かず、2Dの図と選べる範囲も倒した形に変わります。回転の欄の左右のボタンで、平面上の向きも90°ずつ変えられます
 - 部屋を動かすと、中の家具・文字・その部屋の壁とドア・窓・載っている屋根も一緒に動きます（隣の部屋との境の壁は動かしません。`Alt`を押しながらなら部屋だけ）。中に物がある部屋を消すと、一緒に消すかを聞きます（「キャンセル」で部屋だけ）
 - 「削除」ツールは、クリックした物を消すほか、ドラッグすると通った所の家具・文字・ドア・窓を続けて消せます（部屋・壁は消しません。「元に戻す」1回で全部戻ります）
 - 家具のデザインを「選択中」の見本から選択（椅子・ソファ・ベッド・テーブル・冷蔵庫・洗濯機・トイレ・植物・ラグ・岩・外灯・花壇・フェンス・スツール・番号の印・足跡・倒れた人・血など43種類。観葉植物の「らせんの葉」は、ひとつ前の標準の3Dの形を残したもの）。2Dの記号と3Dの形が同じデザインに変わります（例: 丸い座面の椅子は3Dでも丸い座面と曲げ木の背もたれ、布団を折り返したベッドは3Dでも掛け布団の角が折れ、ガラス天板のテーブルは3Dでもガラス越しに下の棚が見える）。`V`キーで順に切り替え、同じ種類を続けて置くと最後に選んだデザインを使います。「2Dの記号のみ」と書かれたデザイン（クローゼットの斜線など）は、3Dは標準の形のままです
@@ -848,6 +849,11 @@ npm.cmd run dev
 
 アプリ左の「更新履歴」と同じ内容です（新しい順）。
 
+### 2026年12月23日
+
+- 家具・設備を選んで「倒す向き」の左右・前後を押すと、その向きに90°倒れます。2Dの図も倒した形に変わり、「起こす」で元の姿勢に戻せます。回転の欄には、左右に90°ずつ回すボタンも付けました
+- スマホで「選択中」を開いたときや家具の向きを変えたとき、家具が設定欄に隠れる場合は、見える位置まで2Dの図をずらします
+
 ### 2026年12月4日
 
 - 3Dの中を、人の目の高さで歩いて見られるようにしました（3Dの上の「歩く」）。ドラッグで見回し、床を押すとそこへ歩きます。WASD・矢印キーでも歩けます。壁は通り抜けず、ドアの所は通れます。目の高さ（床に座る〜天井の近く）と画角を変えられ、2Dには歩いている所と見ている向きが出ます（ドラッグでも動かせます）。Esc で前の視点に戻ります
@@ -1248,6 +1254,7 @@ You can edit the starter plan immediately or load one of 153 templates, from hou
 - The door types "large hole in the wall" (a big hole blown through the wall, with a ragged rim and cracks around it) and "collapsed wall" (a wall whose top has fallen in) cut the wall with jagged edges and scatter rubble on the floor. 3D shows the view through the gap; 2D draws what is left of the wall, the broken edge and the rubble in the same places as in 3D. Every wall type breaks in its own look (a large hole in a stone wall, hedge, bamboo fence or fence leaves the fence above and below it; a collapse steps down where it fell; glass breaks into see-through shards, and low walls collapse to about half their height). Both are also listed in the wall and building-parts groups
 - Turn circles, arcs, and polygons into wall geometry
 - Place, move, resize, rotate, and flip furniture. Width and depth can be set to the centimeter (small items keep their size, and corner handles resize small pieces in finer steps). Furniture placed near a wall turns its back to the wall and touches it (hold `Alt` to skip; people, small items and floor marks never snap)
+- Select furniture or a fixture and use **Tip over** to lay it on either side, its front or its back. **Upright** stands it up again. The center stays in place while the plan symbol and selection area follow the new shape. The buttons beside the rotation angle turn the item 90° left or right on the plan.
 - Moving a room moves its furniture, text, its own walls, doors and windows, and the roof on it as well (walls shared with the next room stay; hold `Alt` to move only the room). Deleting a room with things inside asks whether to delete them too (Cancel deletes only the room)
 - The Delete tool removes what you click, and dragging it removes every piece of furniture, text, door or window it crosses (rooms and walls stay; one Undo brings them all back)
 - Drag room labels independently from room geometry
@@ -1981,6 +1988,11 @@ Browser storage is isolated by domain. Data on `madori-5yu.pages.dev` does not a
 ## Changelog
 
 The same history as "更新履歴" in the app, newest first.
+
+### 2026-12-23
+
+- Select furniture or a fixture and use Tip over to lay it on either side, its front or its back. The plan shows the new shape. Choose Upright to stand it up again. Two buttons beside the rotation angle turn the item 90° left or right.
+- On phones, the plan pans to keep the furniture in view when you open the Selection panel or turn or tip the item.
 
 ### 2026-12-04
 
