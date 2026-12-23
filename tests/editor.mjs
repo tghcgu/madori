@@ -29,6 +29,7 @@ import { verifyPlanExtras } from './plan-extras-editor.mjs';
 import { verifyUiExtras } from './ui-extras-editor.mjs';
 import { verifyFloorOrder } from './floor-order-editor.mjs';
 import { verifyRecoveredBackup, verifySaveFailure } from './recovery-editor.mjs';
+import { readSavedPlan, verifySaveSafety } from './save-safety-editor.mjs';
 import { verifyRotatedHits } from './rotation-editor.mjs';
 import { verifyWalk } from './walk-editor.mjs';
 import { verifyFurnitureTilt } from './furniture-tilt-editor.mjs';
@@ -50,6 +51,7 @@ const server = await createServer({ cacheDir: '.codex/vite-e2e', server: { host:
       openingNames(id) { ensureThreeScene(); return planGroup.children.filter(object => object.userData.entityId === id).map(object => object.name); },
       meshCount(id) { ensureThreeScene(); let count = 0; planGroup.children.filter(object => object.userData.entityId === id).forEach(object => object.traverse(part => { if (part.isMesh) count += 1; })); return count; },
       snapshot() { return cloneState(state); },
+      saving() { return pendingSave !== null; },
       templateSnapshot(key) { return makeTemplate(key); },
       gridStep() { return gridStep(); },
       display() { return { ...displaySettings }; },
@@ -172,7 +174,7 @@ const errors = [];
 const room = (id = 'room', x = 0, y = 0, w = 600, h = 400, surface = 'plain') => ({ id, type: 'room', name: id, x, y, w, h, surface, color: '#ffffff' });
 const plan = (entities = [room()], roofs = []) => ({ floors: [{ id: 'f1', name: '1F', entities }], activeFloor: 0, selectedId: null, roofs });
 let page;
-const saved = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+const saved = () => readSavedPlan(page);
 async function change(selector, value) {
   await page.locator(selector).fill(String(value));
   await page.locator(selector).press('Tab');
@@ -187,7 +189,7 @@ async function choose(selector) {
 async function importPlan(data) {
   await page.locator('#importInput').setInputFiles({ name: 'test.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
   await page.waitForTimeout(180);
-  assert.notEqual(await page.locator('#saveStatus').textContent(), '読み込み失敗');
+  assert.notEqual(await page.locator('#operationStatus').textContent(), '読み込み失敗');
 }
 async function move(from, dx, dy, cancel = false) {
   await page.mouse.move(from.x, from.y);
@@ -291,6 +293,7 @@ try {
   await verifyFloorOrder({ open });
   await verifyRecoveredBackup({ open, plan });
   await verifySaveFailure({ open, plan });
+  await verifySaveSafety({ open, plan });
   await verifyRotatedHits({ open });
   if (!process.argv.includes('--floor-order-only')) {
   await verifyRoomTools({ open, plan });
@@ -1462,10 +1465,10 @@ try {
   await page.locator('#imageExportMenu [data-copy-credit="ja"]').click();
   // 「コピーしました」は1.6秒で元に戻るので、先に確かめる
   await page.waitForFunction(() => document.querySelector('#imageExportMenu [data-copy-credit="ja"]').textContent === 'コピーしました', null, { timeout: 1500 });
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '間取りクイック3D https://madori-5yu.pages.dev/');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '間取りクイック3D https://madori-quick.pages.dev/');
   await page.locator('.topbar h1').click({ position: { x: 10, y: 8 } });
   await page.locator('.credit-box [data-copy-credit="en"]').evaluate(button => button.click());
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Madori Quick 3D https://madori-5yu.pages.dev/');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Madori Quick 3D https://madori-quick.pages.dev/');
   // The form with images gets the same environment.
   const imageFormLink = await page.locator('#feedbackImageFormLink').getAttribute('href');
   assert.ok(imageFormLink.startsWith('https://docs.google.com/forms/d/e/1FAIpQLSfd6lucVdNQ5GqqXep8xos68t2Ri9CatBdMrap5dHaSH-EdeQ/viewform?usp=pp_url&entry.144245894='), imageFormLink);

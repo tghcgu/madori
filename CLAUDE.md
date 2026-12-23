@@ -8,8 +8,8 @@ Claude Code はこのファイルを毎回最初に読む。詳しい引き継�
 2Dで間取りを描くと、その場で3Dになるブラウザのツール。Vite + TypeScript + Three.js、個人開発、α版、無料。
 主な使い道は創作（漫画・イラストの背景資料、小説の舞台、TRPGのマップ）。
 
-- 本番: https://madori-5yu.pages.dev/ （Cloudflare Pages）と https://tghcgu.github.io/madori/ （GitHub Pages）。どちらも `main`
-- プレビュー: https://develop.madori-5yu.pages.dev/ （`develop`）
+- 本番: https://madori-quick.pages.dev/ （Cloudflare Pages）と https://tghcgu.github.io/madori/ （GitHub Pages）。どちらも `main`
+- プレビュー: https://develop.madori-quick.pages.dev/ （`develop`）
 - 間取り専用版（3Dなし）: 同じ場所の `/plan/`
 
 ## ユーザーとのやり取り

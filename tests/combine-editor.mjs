@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readSavedPlan } from './save-safety-editor.mjs';
 
 // 組み合わせ: 書き出したファイルを、いまの間取りに足す（いくつでも一度に）。
 // 右に並べる・同じ位置に重ねる・上の階に積むを選べ、同じ階どうしを合わせ、1回の「元に戻す」で取り消せる
@@ -26,12 +27,12 @@ export async function verifyCombine({ open, output }) {
   const file = (name, data) => ({ name, mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) });
   const page = await open(JSON.stringify(base));
   try {
-    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('madori-quick-3d-plan')));
+    const saved = () => readSavedPlan(page);
     const ids = () => page.evaluate(() => window.__editorTest.selection());
     const entities = (plan, floor) => plan.floors[floor].entities;
     const combine = async (files) => {
       await page.locator('#combineInput').setInputFiles(files);
-      await page.waitForFunction(() => /組み合わせました|読み込み失敗/.test(document.querySelector('#saveStatus').textContent));
+      await page.waitForFunction(() => /組み合わせました|読み込み失敗/.test(document.querySelector('#operationStatus').textContent));
     };
     await page.locator('button[data-view-mode="split"]').first().click();
     const placement = async (value) => {
@@ -47,8 +48,8 @@ export async function verifyCombine({ open, output }) {
     const chooser = page.waitForEvent('filechooser');
     await page.locator('#combineChoose').click();
     await (await chooser).setFiles([file('shed.json', shed), file('cellar.json', cellar)]);
-    await page.waitForFunction(() => /組み合わせました/.test(document.querySelector('#saveStatus').textContent));
-    assert.match(await page.locator('#saveStatus').textContent(), /2個を組み合わせました/);
+    await page.waitForFunction(() => /組み合わせました/.test(document.querySelector('#operationStatus').textContent));
+    assert.match(await page.locator('#operationStatus').textContent(), /2個を組み合わせました/);
     assert.equal(await page.locator('#combineMenu').isVisible(), false);
 
     // 右に並べる: 小屋は、いまの間取り（屋根を含む）の右へ 200cm あけて、上の端をそろえて置く。同じ階どうし（1Fは1Fへ）
@@ -108,11 +109,11 @@ export async function verifyCombine({ open, output }) {
     assert.equal(await page.locator('#combinePlacement').inputValue(), 'stack');
     const before = await saved();
     await combine([file('broken.json', '{ not json')]);
-    assert.match(await page.locator('#saveStatus').textContent(), /読み込み失敗/);
+    assert.match(await page.locator('#operationStatus').textContent(), /読み込み失敗/);
     assert.deepEqual(await saved(), before);
     // 読めないファイルがまざっていても、読めた分は足す
     await combine([file('broken.json', '{ not json'), file('shed.json', shed)]);
-    assert.match(await page.locator('#saveStatus').textContent(), /1個を組み合わせました（1個は読めず）/);
+    assert.match(await page.locator('#operationStatus').textContent(), /1個を組み合わせました（1個は読めず）/);
     assert.equal((await saved()).floors.length, 4);
 
     // 何もない間取りに足すときは、ファイルの位置と階のまま

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://madori-5yu.pages.dev/sitemap.xml
+Sitemap: https://madori-quick.pages.dev/sitemap.xml

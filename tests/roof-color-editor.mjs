@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readSavedPlan } from './save-safety-editor.mjs';
 
 // 屋根: 庭や地面の床に重なった縁でも、2Dでクリックして選べる（いま見ている階の屋根を優先）。
 // 屋根の色は見本とカラーコードで変えられ、3Dの屋根の色・透け具合になり、元に戻す・再読み込みでも残る
@@ -14,7 +15,7 @@ export async function verifyRoofColor({ open, output }) {
   const data = { floors: [{ id: 'f1', name: '1F', entities: [ground, house] }, { id: 'f2', name: '2F', entities: [upper] }], activeFloor: 0, selectedId: null, roofs };
   const page = await open(JSON.stringify(data));
   try {
-    const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('madori-quick-3d-plan')));
+    const saved = () => readSavedPlan(page);
     const point = (x, y) => page.evaluate(([x, y]) => window.__editorTest.planPoint(x, y), [x, y]);
     const ids = () => page.evaluate(() => window.__editorTest.selection());
     await page.locator('button[data-view-mode="split"]').first().click();

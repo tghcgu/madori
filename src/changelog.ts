@@ -10,6 +10,21 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: "2026-12-23",
     items: [{
+      ja: "旧URLから https://madori-quick.pages.dev/ へ自動転送します。前の間取りは「このアプリについて」の「以前の間取りを開く」から書き出し、新サイトで読み込むと移せます",
+      en: "The old address now forwards to https://madori-quick.pages.dev/. In About this app, choose Open your previous plan, export the file, then import it on the new site.",
+    }, {
+      ja: "別のタブで間取りを更新したとき、古いタブの自動保存を止めてお知らせします。手元の編集を書き出してから、最新の間取りを開けます。階の切り替えもタブごとに覚えます",
+      en: "When another tab updates the plan, autosave pauses in the older tab. You can export your edits before opening the latest plan. Each tab remembers which floor you are viewing.",
+    }, {
+      ja: "ファイルの読み込みや組み合わせの結果をスマホでも表示します。組み合わせなどで自動保存に失敗したあとに「保存済み」と表示される問題を直しました",
+      en: "Import and combine messages now appear on phones, too. The save indicator no longer says Saved after an autosave fails.",
+    }, {
+      ja: "全選択で別の階の屋根が選ばれる問題と、Ctrl＋Fなどブラウザのキー操作で家具が反転・回転する問題を直しました",
+      en: "Select all now includes only roofs on the current floor. Browser shortcuts such as Ctrl+F no longer flip or rotate furniture.",
+    }, {
+      ja: "3Dの画像に選択枠が写り込まないようにしました。階を削除して平屋に戻したときは、隠していた階も3Dに表示します",
+      en: "3D images now export without selection outlines. If deleting floors leaves just one floor, it appears in 3D even if it was hidden.",
+    }, {
       ja: "家具・設備を選んで「倒す向き」の左右・前後を押すと、その向きに90°倒れます。2Dの図も倒した形に変わり、「起こす」で元の姿勢に戻せます。回転の欄には、左右に90°ずつ回すボタンも付けました",
       en: "Select furniture or a fixture and use Tip over to lay it on either side, its front or its back. The plan shows the new shape. Choose Upright to stand it up again. Two buttons beside the rotation angle turn the item 90° left or right.",
     }, {

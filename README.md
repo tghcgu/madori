@@ -16,10 +16,10 @@ A browser-based floor plan editor that turns a 2D plan into an interactive 3D vi
 
 | 種類 / Channel | URL |
 | --- | --- |
-| Cloudflare Pages 本番 / Production | **https://madori-5yu.pages.dev/** |
-| 間取り専用版（3Dなし） / Plan-only edition | https://madori-5yu.pages.dev/plan/ |
+| Cloudflare Pages 本番 / Production | **https://madori-quick.pages.dev/** |
+| 間取り専用版（3Dなし） / Plan-only edition | https://madori-quick.pages.dev/plan/ |
 | GitHub Pages ミラー / Mirror | https://tghcgu.github.io/madori/ （間取り専用版 / plan-only: https://tghcgu.github.io/madori/plan/ ） |
-| `develop` プレビュー / Development preview | https://develop.madori-5yu.pages.dev/ |
+| `develop` プレビュー / Development preview | https://develop.madori-quick.pages.dev/ |
 | ソースコード / Repository | https://github.com/tghcgu/madori |
 
 > [!IMPORTANT]
@@ -70,7 +70,7 @@ A browser-based floor plan editor that turns a 2D plan into an interactive 3D vi
 
 ## すぐに使う
 
-1. **[本番サイトを開きます](https://madori-5yu.pages.dev/)**。
+1. **[本番サイトを開きます](https://madori-quick.pages.dev/)**。
 2. 左側の「部屋」「壁」「ドア」「窓」「家具」などを選びます。
 3. 2D画面をクリックまたはドラッグして配置します。
 4. 「選択」で要素を選び、移動、サイズ変更、回転、色変更を行います。
@@ -170,7 +170,7 @@ A browser-based floor plan editor that turns a 2D plan into an interactive 3D vi
 
 ### 間取り専用版（3Dなし）
 
-3Dを使わずに2Dの間取りだけを編集したいときは、間取り専用版（https://madori-5yu.pages.dev/plan/ ）を使えます。
+3Dを使わずに2Dの間取りだけを編集したいときは、間取り専用版（https://madori-quick.pages.dev/plan/ ）を使えます。
 
 - 2Dの画面だけで、3Dの欄・表示の切り替え・3Dの色・高さ・屋根・3Dの画像の書き出しは出しません
 - 本体の上のバーの「間取り専用版」ボタン（表示の切り替えの左。狭い画面では地図の絵のボタン）からいつでも開けます
@@ -549,6 +549,8 @@ A browser-based floor plan editor that turns a 2D plan into an interactive 3D vi
 
 間取りはブラウザの`localStorage`へ自動保存されます。ログインやクラウド保存はありません。
 
+同じサイトを複数のタブで開いた場合、別のタブが間取りを更新すると、古い内容を開いているタブの自動保存が止まります。「書き出し」で手元の編集をJSONに保存してから「最新の間取りを開く」を押すと、最新の保存内容から編集を続けられます。階を切り替えただけでは間取りを上書きしません。
+
 一部の項目が壊れている場合は、元データを退避して読み込める項目を復旧します。画面上部の「元データを書き出し」から、元のJSONをそのまま取得できます。容量不足などで退避できない場合は、元データを上書きしないよう自動保存を停止します。その場合、編集中の内容は通常の「書き出し」で保存してください。構文が壊れたJSONは自動復旧できませんが、元データの取得は可能です。
 
 「新規」は作成済みの要素がある場合に確認を表示します。確定した後もUndoで戻せます。名前などの入力中は、Ctrl / Cmd + Zは入力欄の文字だけを取り消します。
@@ -825,7 +827,7 @@ npm.cmd run dev
 
 ### Cloudflare版とGitHub Pages版でデータが違う
 
-ブラウザストレージはドメインごとに分離されています。`madori-5yu.pages.dev`と`tghcgu.github.io`のデータは自動共有されません。JSON書き出し・読み込みで移動してください。
+自動保存はドメインごとに分かれます。旧URLは新サイトへ自動転送されます。以前の間取りを移すには、保存したブラウザで [旧サイトの保存データを開く](https://madori-5yu.pages.dev/saved/) から「書き出し」を押し、[新サイト](https://madori-quick.pages.dev/) の「読み込み」でJSONを選んでください。GitHub Pages に保存した間取りも、そのサイトから書き出して移せます。
 
 ### 変更が公開サイトに反映されない
 
@@ -851,6 +853,11 @@ npm.cmd run dev
 
 ### 2026年12月23日
 
+- 旧URLから https://madori-quick.pages.dev/ へ自動転送します。前の間取りは「このアプリについて」の「以前の間取りを開く」から書き出し、新サイトで読み込むと移せます
+- 別のタブで間取りを更新したとき、古いタブの自動保存を止めてお知らせします。手元の編集を書き出してから、最新の間取りを開けます。階の切り替えもタブごとに覚えます
+- ファイルの読み込みや組み合わせの結果をスマホでも表示します。組み合わせなどで自動保存に失敗したあとに「保存済み」と表示される問題を直しました
+- 全選択で別の階の屋根が選ばれる問題と、Ctrl＋Fなどブラウザのキー操作で家具が反転・回転する問題を直しました
+- 3Dの画像に選択枠が写り込まないようにしました。階を削除して平屋に戻したときは、隠していた階も3Dに表示します
 - 家具・設備を選んで「倒す向き」の左右・前後を押すと、その向きに90°倒れます。2Dの図も倒した形に変わり、「起こす」で元の姿勢に戻せます。回転の欄には、左右に90°ずつ回すボタンも付けました
 - スマホで「選択中」を開いたときや家具の向きを変えたとき、家具が設定欄に隠れる場合は、見える位置まで2Dの図をずらします
 
@@ -1183,8 +1190,8 @@ npm.cmd run dev
 
 - 創作、検討、個人利用、商用利用を問わず利用できます。
 - 作成した間取りや画像を公開・配布する場合は、`間取りクイック3D`の名称をクレジット表記してください。
-- 可能であれば本番URL `https://madori-5yu.pages.dev/`も併記してください。
-- 上部の「画像」メニューと、アプリ左の「このアプリについて」にある「クレジットをコピー」で、`間取りクイック3D https://madori-5yu.pages.dev/`をそのまま貼り付けられます（英語の表記もコピーできます）。
+- 可能であれば本番URL `https://madori-quick.pages.dev/`も併記してください。
+- 上部の「画像」メニューと、アプリ左の「このアプリについて」にある「クレジットをコピー」で、`間取りクイック3D https://madori-quick.pages.dev/`をそのまま貼り付けられます（英語の表記もコピーできます）。
 - 嫌がらせ、差別、個人情報の無断公開、スパム、権利侵害、不正アクセス、犯罪の助長、運営妨害などには利用できません。
 - 詳細な禁止事項はアプリ内の「このアプリについて」を確認してください。
 - 本ツールと作成物は無保証です。
@@ -1235,7 +1242,7 @@ It requires no account, installation, backend server, or database. Work is saved
 
 ## Quick Start
 
-1. **[Open the production app](https://madori-5yu.pages.dev/)**.
+1. **[Open the production app](https://madori-quick.pages.dev/)**.
 2. Choose a room, wall, door, window, shape, or furniture tool from the left panel.
 3. Click or drag on the 2D canvas to place it.
 4. Use the Select tool to move, resize, rotate, recolor, or lock an item.
@@ -1333,7 +1340,7 @@ The language menu in the top bar (JP / EN / KR / 繁中) switches the language o
 
 ### Plan-only edition (no 3D)
 
-For editing just the 2D floor plan, open the plan-only edition at https://madori-5yu.pages.dev/plan/.
+For editing just the 2D floor plan, open the plan-only edition at https://madori-quick.pages.dev/plan/.
 
 - It shows only the 2D editor: no 3D pane, view switch, 3D colors, heights, roofs, or 3D image export.
 - The full app always links to it from the "間取り専用版" button in the top bar, left of the view switch (a map icon on narrow screens).
@@ -1709,6 +1716,8 @@ Click an existing item while drawing rooms or walls to select it. While placing 
 
 Plans are saved automatically to browser `localStorage`. There is no login or cloud save.
 
+When another tab on the same site updates your plan, autosave pauses in the tab with the older copy. Use **Export** to keep your edits in a JSON file, then choose **Open latest plan** to continue editing the saved version. Switching floors alone leaves the saved plan unchanged.
+
 If some saved items are invalid, the original data is backed up before valid items are recovered. Use the recovery banner to download the original JSON unchanged. If the backup fails, for example because storage is full, autosave stops to protect the original; export ongoing work with the regular Export button. Malformed JSON cannot be recovered automatically, but remains downloadable. New asks for confirmation before removing existing items, and can be undone.
 
 - Main storage key: `madori-quick-3d-plan`
@@ -1965,7 +1974,7 @@ Clearing site data, closing a private browsing session, or changing domains remo
 
 ### Cloudflare and GitHub Pages show different saved plans
 
-Browser storage is isolated by domain. Data on `madori-5yu.pages.dev` does not automatically appear on `tghcgu.github.io`. Export the plan from one site and import it into the other.
+Autosaves are separate for each domain. The old address forwards to the new site. To move a plan, [open your previous autosave](https://madori-5yu.pages.dev/saved/) in the browser where you saved it, export the JSON file, then import it on the [new site](https://madori-quick.pages.dev/). You can also export a plan from GitHub Pages and import it the same way.
 
 ### A deployment does not show the latest change
 
@@ -1991,6 +2000,11 @@ The same history as "更新履歴" in the app, newest first.
 
 ### 2026-12-23
 
+- The old address now forwards to https://madori-quick.pages.dev/. In About this app, choose Open your previous plan, export the file, then import it on the new site.
+- When another tab updates the plan, autosave pauses in the older tab. You can export your edits before opening the latest plan. Each tab remembers which floor you are viewing.
+- Import and combine messages now appear on phones, too. The save indicator no longer says Saved after an autosave fails.
+- Select all now includes only roofs on the current floor. Browser shortcuts such as Ctrl+F no longer flip or rotate furniture.
+- 3D images now export without selection outlines. If deleting floors leaves just one floor, it appears in 3D even if it was hidden.
 - Select furniture or a fixture and use Tip over to lay it on either side, its front or its back. The plan shows the new shape. Choose Upright to stand it up again. Two buttons beside the rotation angle turn the item 90° left or right.
 - On phones, the plan pans to keep the furniture in view when you open the Selection panel or turn or tip the item.
 
@@ -2321,8 +2335,8 @@ For bug reports, include the site URL, browser, reproduction steps, expected beh
 
 - The app may be used for creative work, planning, personal projects, and commercial work.
 - When publishing or distributing generated plans or images, credit `Madori Quick 3D` / `間取りクイック3D`.
-- Include `https://madori-5yu.pages.dev/` with the credit when possible.
-- "クレジットをコピー" in the image menu and under "このアプリについて" copies `間取りクイック3D https://madori-5yu.pages.dev/` (or `Madori Quick 3D https://madori-5yu.pages.dev/` in English) ready to paste.
+- Include `https://madori-quick.pages.dev/` with the credit when possible.
+- "クレジットをコピー" in the image menu and under "このアプリについて" copies `間取りクイック3D https://madori-quick.pages.dev/` (or `Madori Quick 3D https://madori-quick.pages.dev/` in English) ready to paste.
 - Do not use the app for harassment, discrimination, doxxing, spam, rights violations, unauthorized access, criminal facilitation, or service disruption.
 - See the in-app About section for the fuller prohibited-use list.
 - The application and generated output are provided without warranty.
@@ -2334,6 +2348,6 @@ For bug reports, include the site URL, browser, reproduction steps, expected beh
 
 **間取りクイック3D / Madori Quick 3D**
 
-- Production: https://madori-5yu.pages.dev/
+- Production: https://madori-quick.pages.dev/
 - Repository: https://github.com/tghcgu/madori
 - Feedback: https://docs.google.com/forms/d/e/1FAIpQLSd2tDbVHoz1r5CUKdsK221_-KkIjx0U6NSRZFmiZZqPWk7jEg/viewform

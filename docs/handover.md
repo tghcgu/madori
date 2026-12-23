@@ -17,10 +17,21 @@
 | 何 | 場所 | 中身 |
 | --- | --- | --- |
 | リポジトリ | https://github.com/tghcgu/madori | すべてのコード・説明・テスト。公開リポジトリ |
-| 本番（メイン） | https://madori-5yu.pages.dev/ | Cloudflare Pages。`main` を自動でビルド |
+| 本番（メイン） | https://madori-quick.pages.dev/ | Cloudflare Pages。`main` を自動でビルド |
+| 旧URL | https://madori-5yu.pages.dev/saved/ | 旧プロジェクト `madori`。通常の入口は新URLに301転送。保存済みの間取りはこのURLで開いて書き出せる |
 | 本番（予備） | https://tghcgu.github.io/madori/ | GitHub Pages。`main` を GitHub Actions でビルド |
-| プレビュー | https://develop.madori-5yu.pages.dev/ | Cloudflare Pages のブランチプレビュー。`develop` を自動でビルド |
+| プレビュー | https://develop.madori-quick.pages.dev/ | Cloudflare Pages のブランチプレビュー。`develop` を自動でビルド |
 | 間取り専用版 | 上のどれでも `/plan/` | 3Dを出さない版。同じ間取りデータを使う |
+
+### 旧URLからの転送（2026-12-23）
+
+Cloudflare Pages の `madori-quick` と `madori` は同じリポジトリに連携している。新サイトのビルドコマンドは `npm run build`。旧プロジェクト `madori` のみ、次のビルドコマンドで転送と取り出し口を作る。共通の `public/_redirects` に転送を直接書くと新サイトまで転送されるので注意。Googleの確認ファイルの規則も残す。
+
+```sh
+npm run build && mkdir -p dist/saved && cp dist/index.html dist/saved/index.html && printf '\n/ https://madori-quick.pages.dev/ 301\n/index.html https://madori-quick.pages.dev/ 301\n/plan https://madori-quick.pages.dev/plan/ 301\n/plan/ https://madori-quick.pages.dev/plan/ 301\n/plan/index.html https://madori-quick.pages.dev/plan/ 301\n' >> dist/_redirects
+```
+
+以前の自動保存はブラウザ内に残る。`/saved/` は旧ドメインで同じアプリを開くための入口。旧サイトで「書き出し」して、新サイトで「読み込み」すると移せる。
 
 ---
 
@@ -63,7 +74,7 @@ PowerShell の実行ポリシーで `npm.ps1` が止められることがある�
 | サービス | 何に使っているか | 設定のある場所・メモ |
 | --- | --- | --- |
 | GitHub（tghcgu） | リポジトリ、GitHub Pages、Issues | Pages の公開元は GitHub Actions（`.github/workflows/deploy.yml`）。`main` への push でテストとビルドをして公開する |
-| Cloudflare Pages | 本番とプレビュー | GitHub とつないで自動でビルド。本番ブランチは `main`、ビルドは `npm run build`、出力は `dist`、ルートは空欄。`develop` を push すると `develop.madori-5yu.pages.dev` にプレビューが出る |
+| Cloudflare Pages | 本番とプレビュー | GitHub とつないで自動でビルド。本番ブランチは `main`、ビルドは `npm run build`、出力は `dist`、ルートは空欄。`develop` を push すると `develop.madori-quick.pages.dev` にプレビューが出る |
 | Cloudflare Web Analytics | 訪問数の計測（Cookieを使わない） | `index.html` の最後のスクリプト。本番のときだけ読み込む |
 | Google Search Console | 検索結果への登録 | 確認用の `public/google6e6567f2912f5067.html` と、そのURLを保つ `public/_redirects` は消さない。`public/sitemap.xml`・`robots.txt` もある |
 | Google フォーム（文章だけ） | ご意見・ご要望（ログイン不要） | ID `1FAIpQLSd2tDbVHoz1r5CUKdsK221_-KkIjx0U6NSRZFmiZZqPWk7jEg`。「使っている版とブラウザ」の欄 `entry.144245894` に、アプリが使用環境を自動で入れて開く（`main.ts` の `FEEDBACK_FORMS`） |
@@ -428,7 +439,7 @@ E2E は `PASS: …` の行が出れば、その項目は成功（2026-12-04 の�
 はじめまして。ブラウザで使える間取り作成ツール「間取りクイック3D」を個人で開発している者です。漫画やイラスト、TRPGなどの創作に役立つツールになってきたため、情報提供としてご連絡しました。
 
 ■ 間取りクイック3D
-https://madori-5yu.pages.dev/
+https://madori-quick.pages.dev/
 
 作品の舞台になる部屋や建物を2Dで描くと、その場で3Dの模型になります。インストールやログインは不要で、無料で使えます（現在α版・PC推奨）。
 

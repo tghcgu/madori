@@ -159,6 +159,35 @@ export async function verifySelection({ page, plan, importPlan, choose, planPoin
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#toolHint').isHidden(), true, 'no hint in the select tool with nothing selected');
   console.log('PASS: Ctrl+drag box selection, turning a group, arrow keys, duplicate, copy and paste, select all and the tool hint');
+
+  // 2Dに別の階の屋根が見えていても、全選択で消せるのはいまの階だけ
+  const roof = { id: 'lower', type: 'roof', kind: 'flat', floorId: 'f1', x: 0, y: 0, w: 160, h: 160 };
+  const twoFloors = plan([a], [roof, { ...roof, id: 'upper', floorId: 'f2' }]);
+  twoFloors.floors.push({ id: 'f2', name: '2F', entities: [b] });
+  await importPlan(twoFloors);
+  await page.locator('#roofToggle2d').click();
+  await page.keyboard.press('Meta+a');
+  assert.deepEqual(await ids(), ['a'], 'hidden roofs stay out of select all');
+  await page.locator('#roofToggle2d').click();
+  await page.keyboard.press('Control+a');
+  assert.deepEqual(await ids(), ['a', 'lower']);
+  await page.keyboard.press('Delete');
+  const remaining = await state();
+  assert.deepEqual(remaining.floors.map(floor => floor.entities.map(item => item.id)), [[], ['b']]);
+  assert.deepEqual(remaining.roofs.map(item => item.id), ['upper']);
+
+  // ブラウザの検索・再読み込みなどで、家具の反転・回転・固定・削除が起きない
+  await importPlan(plan([a]));
+  await page.keyboard.press('Control+a');
+  assert.deepEqual(await ids(), ['a']);
+  const original = await entities();
+  for (const keys of ['Control+f', 'Meta+r', 'Alt+l', 'Control+Backspace']) {
+    await page.keyboard.press(keys);
+    assert.deepEqual(await entities(), original, keys);
+  }
+  await page.keyboard.press('f');
+  assert.equal((await pick('a')).flip, true);
+  console.log('PASS: select all stays on the current floor and browser shortcuts leave furniture unchanged');
   await page.locator('[data-view-mode="split"]').click();
   await importPlan(plan());
   await choose('[data-tool="select"]');

@@ -306,6 +306,7 @@ if (!canvasContext) {
 let ctx: CanvasRenderingContext2D = canvasContext;
 
 const STORAGE_KEY = "madori-quick-3d-plan";
+const TAB_FLOOR_KEY = "madori-quick-3d-tab-floor";
 const VIEW_MODE_KEY = "madori-quick-3d-view-mode";
 const DIMENSION_LABELS_KEY = "madori-quick-3d-dimension-labels";
 const SHADOWS_KEY = "madori-quick-3d-shadows";
@@ -692,6 +693,8 @@ function ghostOpacity(): number {
   return tint && tint.alpha < 1 ? tint.alpha : ghostSettings.opacity;
 }
 let storageRecovery: Recovery | null = null;
+// 正規化前の文字列をそのまま比較し、別のタブが更新した間取りを上書きしない。
+let lastSavedPlan = localStorage.getItem(STORAGE_KEY);
 // 保存データを読む（下の loadInitialState → normalizePlan）ときに使う値。読むより前に宣言しておく
 // （後ろに置くと、まだ宣言されていない値を読んで止まり、名前を付けた階・間取りや取り込んだ画像のある保存データが読み込めなくなる。
 // tests/startup-order.test.mjs が見張る）
@@ -1108,9 +1111,20 @@ function loadInitialState(): PlanState {
     }
     return plan;
   }
-  const stored = readStoredPlan(localStorage, STORAGE_KEY, normalizePlan);
+  const stored = readStoredPlan(localStorage, STORAGE_KEY, normalizePlan, lastSavedPlan);
   storageRecovery = stored.recovery;
-  return stored.plan ?? (storageRecovery ? emptyState() : makeTemplate("starter"));
+  if (!stored.plan) return storageRecovery ? emptyState() : makeTemplate("starter");
+  try {
+    const floorId = sessionStorage.getItem(TAB_FLOOR_KEY);
+    const index = stored.plan.floors.findIndex(floor => floor.id === floorId);
+    if (index >= 0) {
+      stored.plan.activeFloor = index;
+      stored.plan.selectedId = null;
+    }
+  } catch {
+    // タブの記録が使えないときは、間取りの保存時の階を開く。
+  }
+  return stored.plan;
 }
 
 function emptyState(): PlanState {
@@ -2190,7 +2204,12 @@ function setActiveFloorIndex(index: number): void {
   state.activeFloor = index;
   threeMoveId = null;
   state.selectedId = null;
-  persistState();
+  // 見ている階を変えただけでは、ほかのタブと共有する間取りを書き換えない。
+  try {
+    sessionStorage.setItem(TAB_FLOOR_KEY, activeFloor().id);
+  } catch {
+    // 容量がなくても階の切り替えはできる。
+  }
   fitPlanToCanvas();
   redrawAll();
 }
@@ -5173,23 +5192,22 @@ function zoomPlanBy(factor: number): void {
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
-  const target = event.target as HTMLElement | null;
-  const isEditing = target?.tagName === "INPUT" || target?.tagName === "SELECT" || target?.tagName === "TEXTAREA" || Boolean(target?.isContentEditable);
-  if (isEditing) return;
+  if (isTypingTarget(event.target)) return;
+  const modified = event.ctrlKey || event.metaKey || event.altKey;
   if (isPointDrafting()) {
-    if (event.key === "Enter") { event.preventDefault(); finishFloorDraft(); return; }
+    if (!modified && event.key === "Enter") { event.preventDefault(); finishFloorDraft(); return; }
     if ((event.ctrlKey || event.metaKey) && (event.key.toLowerCase() === "y" || (event.shiftKey && event.key.toLowerCase() === "z"))) { event.preventDefault(); redoFloorPoint(); return; }
-    if (event.key === "Backspace" || event.key === "Delete" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z")) {
+    if ((!modified && (event.key === "Backspace" || event.key === "Delete")) || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z")) {
       event.preventDefault(); undoFloorPoint(); return;
     }
   }
   if (floorEdit && event.key === "Escape" && drag.pointerId === null) {
     event.preventDefault(); floorEdit = null; floorEditError = ""; redrawAll(false); return;
   }
-  if (floorEdit && !event.ctrlKey && !event.metaKey && (event.key === "Delete" || event.key === "Backspace")) {
+  if (floorEdit && !modified && (event.key === "Delete" || event.key === "Backspace")) {
     event.preventDefault(); removeFloorVertex(); return;
   }
-  if (floorEdit && !event.ctrlKey && !event.metaKey && event.key.startsWith("Arrow")) {
+  if (floorEdit && !modified && event.key.startsWith("Arrow")) {
     event.preventDefault();
     const room = findEntity(floorEdit.id);
     if (room?.type === "room" && !isLocked(room) && floorEdit.vertex !== null) {
@@ -5236,7 +5254,8 @@ function handleKeyDown(event: KeyboardEvent): void {
     if (key === "a") {
       event.preventDefault();
       cancelPlanDrag();
-      selectMany([...activeEntities(), ...(roofsOn2d() ? state.roofs : [])].map((entity) => entity.id));
+      const roofs = roofsOn2d() ? state.roofs.filter((item) => item.floorId === activeFloor().id) : [];
+      selectMany([...activeEntities(), ...roofs].map((entity) => entity.id));
       activeTool = "select";
       setActiveButton("[data-tool]", activeTool);
       syncPlanCursor();
@@ -5264,7 +5283,7 @@ function handleKeyDown(event: KeyboardEvent): void {
     }
   }
   // 矢印キーで、選んでいる物を少しずつ動かす（Shift で大きく）
-  if (event.key.startsWith("Arrow") && !event.ctrlKey && !event.metaKey && !event.altKey && drag.pointerId === null) {
+  if (event.key.startsWith("Arrow") && !modified && drag.pointerId === null) {
     const members = selectedEntities().filter((entity) => !isLocked(entity));
     const step = GRID * (event.shiftKey ? 5 : 1);
     const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
@@ -5296,9 +5315,11 @@ function handleKeyDown(event: KeyboardEvent): void {
     exportPlan();
     return;
   }
+  // ここからは単独キーと Shift の操作。ブラウザの検索（Ctrl+F）などで物を変えない
+  if (modified) return;
   // 階の切り替え（[ 下の階・] 上の階）、階の入れ替え（Shift+[ 1つ下の階と・Shift+] 1つ上の階と）、
   // 方眼の表示（G）、全体を表示（0）、拡大・縮小（+ / -）
-  if (!event.ctrlKey && !event.metaKey && !event.altKey && drag.pointerId === null) {
+  if (drag.pointerId === null) {
     // Shift+[ は、日本語と英語のキーボードでは { になる
     if (event.key === "{" || event.key === "}" || (event.shiftKey && (event.key === "[" || event.key === "]"))) {
       event.preventDefault();
@@ -5326,7 +5347,7 @@ function handleKeyDown(event: KeyboardEvent): void {
       return;
     }
   }
-  if (!isEditing && event.key.toLowerCase() === "l" && state.selectedId) {
+  if (event.key.toLowerCase() === "l" && state.selectedId) {
     const members = selectedEntities();
     if (members.length) {
       const locked = !members.every(isLocked);
@@ -5336,21 +5357,21 @@ function handleKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (!event.ctrlKey && !event.metaKey && (event.key === "Delete" || event.key === "Backspace")) {
+  if (event.key === "Delete" || event.key === "Backspace") {
     event.preventDefault();
     deleteSelection();
     return;
   }
   if (selectedEntities().length > 1) {
     // まとめて選んでいるときの R は、全体を90°回す
-    if (!event.ctrlKey && !event.metaKey && event.key.toLowerCase() === "r") {
+    if (event.key.toLowerCase() === "r") {
       rotateSelection(selectedEntities());
       commitState();
       redrawAll();
     }
     return;
   }
-  if (!isEditing && event.key.toLowerCase() === "r" && state.selectedId) {
+  if (event.key.toLowerCase() === "r" && state.selectedId) {
     const selected = findEntity(state.selectedId);
     if (selected && !isLocked(selected)) {
       rotateEntity(selected, event.shiftKey ? 15 : 90);
@@ -5359,7 +5380,7 @@ function handleKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (!isEditing && event.key.toLowerCase() === "f" && state.selectedId) {
+  if (event.key.toLowerCase() === "f" && state.selectedId) {
     const selected = findEntity(state.selectedId);
     if (!selected?.locked && (selected?.type === "furniture" || selected?.type === "door")) {
       selected.flip = !selected.flip;
@@ -5368,7 +5389,7 @@ function handleKeyDown(event: KeyboardEvent): void {
     }
     return;
   }
-  if (!isEditing && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === "v" && state.selectedId) {
+  if (event.key.toLowerCase() === "v" && state.selectedId) {
     // 見た目だけの変更なので、配置を固定していても切り替えられる。Shift+V で逆順
     const selected = findEntity(state.selectedId);
     const count = selected?.type === "furniture" ? SYMBOL_VARIANTS[selected.kind]?.length ?? 0 : 0;
@@ -5378,14 +5399,6 @@ function handleKeyDown(event: KeyboardEvent): void {
       redrawAll();
     }
     return;
-  }
-  if (!isEditing && (event.key === "Delete" || event.key === "Backspace") && state.selectedId) {
-    const selected = findEntity(state.selectedId);
-    if (!selected || isLocked(selected)) return;
-    removeWithContents(selected);
-    state.selectedId = null;
-    commitState();
-    redrawAll();
   }
 }
 
@@ -7809,8 +7822,7 @@ async function importImageFile(file: File, point?: Point): Promise<void> {
   if (!file.type.startsWith("image/")) return;
   const result = await imageFileToDataUrl(file);
   if (!result) {
-    saveStatus.textContent = "画像を読み込めませんでした";
-    window.setTimeout(() => (saveStatus.textContent = "保存済み"), 2000);
+    showOperationStatus("画像を読み込めませんでした", true);
     return;
   }
   const longest = 300;
@@ -11367,6 +11379,8 @@ function threeSceneSignature(): string {
 }
 
 function rebuildThreeScene(): void {
+  // 階が1つだと再表示ボタンがない。階の削除・履歴の復元・起動で平屋になったら表示に戻す
+  if (state.floors.length === 1) hiddenFloorIds.clear();
   // 間取り専用版では3Dを作らない。2Dだけを見ているときは、3Dを見るときに作る
   if (PLAN_EDITION) return;
   if (viewMode === "plan") {
@@ -13402,7 +13416,7 @@ function replaceState(next: PlanState, pushHistory: boolean): void {
   roofVisible2d = true;
   roofVisible3d = true;
   if (pushHistory) commitState();
-  persistState();
+  else persistState();
   fitPlanToCanvas();
   pendingCameraFrame = true;
   redrawAll();
@@ -13437,46 +13451,114 @@ function restoreHistorySelection(ids: string[], floorId: string): void {
   selectMany(ids.filter((id) => visible.has(id)));
 }
 
+// ロックを待っている間に別の編集があれば、最後の編集だけを書き込む。
+let pendingSave: string | null = null;
+
 function persistState(): void {
-  saveStatus.textContent = "保存中...";
-  if (saveTimer) window.clearTimeout(saveTimer);
   if (storageRecovery && !storageRecovery.backupSaved) {
     saveStatus.textContent = "元データ保護中・自動保存停止";
     return;
   }
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    saveStatus.textContent = "自動保存失敗・書き出してください";
-    showSaveFailure(true);
+  // 他のタブが更新した後は、最新の間取りを開き直すまでこのタブから保存しない。
+  if (saveFailure === "conflict") {
+    showSaveFailure("conflict");
     return;
   }
-  showSaveFailure(false);
+  if (saveTimer) window.clearTimeout(saveTimer);
+  saveStatus.textContent = "保存中...";
+  try {
+    sessionStorage.removeItem(TAB_FLOOR_KEY);
+  } catch {
+    // 階の記録が使えなくても、間取りは保存する。
+  }
+  const waiting = pendingSave !== null;
+  try {
+    pendingSave = JSON.stringify(state);
+  } catch {
+    pendingSave = null;
+    showSaveFailure("failed");
+    return;
+  }
+  if (waiting) return;
+  if (!navigator.locks) {
+    flushPlanSave();
+    return;
+  }
+  // ロックが解放された直後も、別タブでは localStorage が古い場合がある。
+  // 同時に保存したタブを順番待ちさせず、先にロックを取れたタブだけが書き込む。
+  void navigator.locks.request(STORAGE_KEY, { ifAvailable: true }, (lock) => {
+    if (lock && saveFailure !== "conflict") flushPlanSave();
+    else {
+      pendingSave = null;
+      showSaveFailure("conflict");
+    }
+  }).catch(() => {
+    pendingSave = null;
+    showSaveFailure("failed");
+  });
+}
+
+function flushPlanSave(): void {
+  const next = pendingSave;
+  if (next === null) return;
+  pendingSave = null;
+  try {
+    if (localStorage.getItem(STORAGE_KEY) !== lastSavedPlan) {
+      showSaveFailure("conflict");
+      return;
+    }
+    localStorage.setItem(STORAGE_KEY, next);
+    lastSavedPlan = next;
+  } catch {
+    showSaveFailure("failed");
+    return;
+  }
+  showSaveFailure(null);
   saveTimer = window.setTimeout(() => {
     saveStatus.textContent = "保存済み";
   }, 320);
 }
 
-// 自動保存に失敗したお知らせ（書き出しのボタン付き）。閉じたら、次に保存できるまでは出し直さない（編集のたびに出ないように）
-let saveFailDismissed = false;
+// 容量不足などの警告は閉じたら繰り返さない。競合中に編集した場合は、書き出しと再読み込みの案内を再表示する。
+type SaveFailure = "failed" | "conflict";
+let saveFailure: SaveFailure | null = null;
 
-function showSaveFailure(failed: boolean): void {
-  const notice = document.querySelector<HTMLElement>("#saveFailNotice");
-  if (!notice) return;
-  if (!failed) {
-    notice.hidden = true;
-    saveFailDismissed = false;
-    return;
+function showSaveFailure(reason: SaveFailure | null): void {
+  const conflict = reason === "conflict";
+  if (reason) {
+    if (saveTimer) window.clearTimeout(saveTimer);
+    saveStatus.textContent = conflict ? "別のタブで更新・自動保存停止" : "自動保存失敗・書き出してください";
   }
-  if (!saveFailDismissed) notice.hidden = false;
+  if (saveFailure === reason && !conflict) return;
+  saveFailure = reason;
+  requiredElement<HTMLElement>("#saveFailMessage").hidden = conflict;
+  requiredElement<HTMLElement>("#saveConflictMessage").hidden = !conflict;
+  requiredElement<HTMLButtonElement>("#saveConflictReloadButton").hidden = !conflict;
+  requiredElement<HTMLElement>("#saveFailNotice").hidden = reason === null;
 }
 
 function setupSaveFailNotice(): void {
+  // 他のタブで更新されたら、このタブで編集を始める前にも知らせる。
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea !== localStorage || (event.key !== STORAGE_KEY && event.key !== null)) return;
+    if (storageRecovery && !storageRecovery.backupSaved) return;
+    if (localStorage.getItem(STORAGE_KEY) !== lastSavedPlan) showSaveFailure("conflict");
+  });
+  // ページを閉じるときにもロックを飛び越えて書き込まない。保存の完了前は確認を出す。
+  window.addEventListener("beforeunload", (event) => {
+    if (pendingSave !== null) event.preventDefault();
+  });
   document.querySelector<HTMLButtonElement>("#saveFailExportButton")?.addEventListener("click", exportPlan);
+  requiredElement<HTMLButtonElement>("#saveConflictReloadButton").addEventListener("click", () => {
+    if (!window.confirm("このタブの未保存の編集は失われます。最新の間取りを開きますか？")) return;
+    const url = new URL(location.href);
+    url.searchParams.delete("template");
+    url.searchParams.delete("floor");
+    if (url.href === location.href) location.reload();
+    else location.replace(url);
+  });
   document.querySelector<HTMLButtonElement>("#saveFailCloseButton")?.addEventListener("click", () => {
-    saveFailDismissed = true;
-    const notice = document.querySelector<HTMLElement>("#saveFailNotice");
-    if (notice) notice.hidden = true;
+    requiredElement<HTMLElement>("#saveFailNotice").hidden = true;
   });
 }
 
@@ -13553,8 +13635,8 @@ function setupLanguageSelect(): void {
 
 // 作った間取りや画像を公開するときに添えるクレジット。どのサイトから開いても、本番のURLにする
 const CREDIT_TEXT: Record<"ja" | "en", string> = {
-  ja: "間取りクイック3D https://madori-5yu.pages.dev/",
-  en: "Madori Quick 3D https://madori-5yu.pages.dev/",
+  ja: "間取りクイック3D https://madori-quick.pages.dev/",
+  en: "Madori Quick 3D https://madori-quick.pages.dev/",
 };
 
 async function copyText(text: string): Promise<boolean> {
@@ -13664,6 +13746,13 @@ function setupTopNote(): void {
   const alpha = document.querySelector<HTMLSpanElement>("#alphaNote");
   const close = document.querySelector<HTMLButtonElement>("#topNoteClose");
   if (!note || !news || !edition || !alpha || !close) return;
+  // 旧サイトの取り出し口では、自分自身へのリンクを出さず、移行先へ案内する。
+  const previous = news.querySelector<HTMLAnchorElement>("#previousPlanLink");
+  if (previous?.origin === location.origin) {
+    previous.href = "https://madori-quick.pages.dev/";
+    previous.textContent = "新しいサイトを開く";
+    news.replaceChildren("「書き出し」で保存してください。", previous);
+  }
   const closed = (key: string) => localStorage.getItem(key) === "closed";
   const newsId = news.dataset.news ?? "";
   const show = () => {
@@ -13811,29 +13900,35 @@ function setupImageExport(): void {
   });
 }
 
+// ファイルなどの操作結果は、自動保存の成否と別に知らせる。
+let operationTimer = 0;
+function showOperationStatus(text: string, failed = false): void {
+  const message = requiredElement<HTMLElement>("#operationStatus");
+  window.clearTimeout(operationTimer);
+  message.classList.toggle("is-error", failed);
+  message.textContent = text;
+  if (text) operationTimer = window.setTimeout(() => { message.textContent = ""; }, 3200);
+}
+
 // 間取りの画像を、クリップボードにコピーする（階ごとにするときは表示中の階）
 function copyPlanImage(): void {
   const floorIndexes = imageExportSettings.floors === "all" ? state.floors.map((_, index) => index).filter((index) => exportBounds([index])) : [state.activeFloor];
   const bounds = exportBounds(floorIndexes);
-  const notify = (text: string) => {
-    saveStatus.textContent = text;
-    window.setTimeout(() => (saveStatus.textContent = "保存済み"), 2000);
-  };
   if (!bounds || !floorIndexes.length) {
-    notify("書き出す物がありません");
+    showOperationStatus("書き出す物がありません", true);
     return;
   }
   const canvas = renderPlanImage(floorIndexes, bounds);
   canvas.toBlob(async (blob) => {
     if (!blob || !navigator.clipboard || typeof ClipboardItem === "undefined") {
-      notify("このブラウザでは画像をコピーできません。書き出してください");
+      showOperationStatus("このブラウザでは画像をコピーできません。書き出してください", true);
       return;
     }
     try {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      notify("画像をコピーしました");
+      showOperationStatus("画像をコピーしました");
     } catch {
-      notify("画像をコピーできませんでした。書き出してください");
+      showOperationStatus("画像をコピーできませんでした。書き出してください", true);
     }
   }, "image/png");
 }
@@ -13985,8 +14080,7 @@ function exportPlanImages(): void {
   const floorIndexes = choice === "current" ? [state.activeFloor] : state.floors.map((_, index) => index).filter((index) => exportBounds([index]));
   const bounds = exportBounds(floorIndexes);
   if (!bounds || !floorIndexes.length) {
-    saveStatus.textContent = "書き出す物がありません";
-    window.setTimeout(() => (saveStatus.textContent = "保存済み"), 1600);
+    showOperationStatus("書き出す物がありません", true);
     return;
   }
   if (choice === "each") {
@@ -14004,21 +14098,27 @@ function exportPlanImages(): void {
 function exportThreeImage(): void {
   const size = renderer.getSize(new THREE.Vector2());
   if (size.x < 2 || size.y < 2) {
-    saveStatus.textContent = "3Dを表示してから書き出してください";
-    window.setTimeout(() => (saveStatus.textContent = "保存済み"), 2000);
+    showOperationStatus("3Dを表示してから書き出してください", true);
     return;
   }
   ensureThreeScene();
   const pixelRatio = renderer.getPixelRatio();
   const ratio = Math.min(pixelRatio * 2, EXPORT_MAX_SIDE / size.x, EXPORT_MAX_SIDE / size.y, renderer.capabilities.maxTextureSize / Math.max(size.x, size.y));
-  renderer.setPixelRatio(ratio);
-  renderer.setSize(size.x, size.y, false);
-  renderThreeView();
-  const stamp = localDateStamp();
-  downloadCanvas(renderer.domElement, `${fileBaseName()}-${stamp}-3d.png`);
-  renderer.setPixelRatio(pixelRatio);
-  renderer.setSize(size.x, size.y, false);
-  render3dOnce();
+  // 選択はそのままに、画像を描く間だけ選択枠を隠す
+  const boxes = planGroup.children.filter((object) => object instanceof THREE.BoxHelper && object.visible);
+  try {
+    boxes.forEach((box) => (box.visible = false));
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(size.x, size.y, false);
+    renderThreeView();
+    const stamp = localDateStamp();
+    downloadCanvas(renderer.domElement, `${fileBaseName()}-${stamp}-3d.png`);
+  } finally {
+    boxes.forEach((box) => (box.visible = true));
+    renderer.setPixelRatio(pixelRatio);
+    renderer.setSize(size.x, size.y, false);
+    render3dOnce();
+  }
 }
 
 function downloadCanvas(canvas: HTMLCanvasElement, filename: string): void {
@@ -14116,26 +14216,19 @@ function downloadJson(json: string, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function importPlan(): void {
+async function importPlan(): Promise<void> {
   const file = importInput.files?.[0];
   if (!file) return;
-  const reader = new FileReader();
-  reader.addEventListener("load", () => {
-    try {
-      const normalized = normalizePlan(JSON.parse(String(reader.result)));
-      if (!normalized) throw new Error("Invalid plan");
-      normalized.selectedId = null;
-      replaceState(normalized, true);
-    } catch {
-      saveStatus.textContent = "読み込み失敗";
-      window.setTimeout(() => {
-        saveStatus.textContent = "保存済み";
-      }, 1400);
-    } finally {
-      importInput.value = "";
-    }
-  });
-  reader.readAsText(file);
+  importInput.value = "";
+  showOperationStatus("");
+  try {
+    const normalized = normalizePlan(JSON.parse(await file.text()));
+    if (!normalized) throw new Error("Invalid plan");
+    normalized.selectedId = null;
+    replaceState(normalized, true);
+  } catch {
+    showOperationStatus("読み込み失敗", true);
+  }
 }
 
 // ---- いくつかのファイルを組み合わせる ----
@@ -14184,6 +14277,7 @@ async function combinePlanFiles(): Promise<void> {
   const files = [...(combineInput.files ?? [])];
   combineInput.value = "";
   if (!files.length) return;
+  showOperationStatus("");
   const parts: PlanState[] = [];
   let failed = 0;
   for (const file of files) {
@@ -14196,10 +14290,9 @@ async function combinePlanFiles(): Promise<void> {
     }
   }
   if (parts.length) combinePlans(parts, combinePlacement);
-  saveStatus.textContent = parts.length
+  showOperationStatus(parts.length
     ? `${parts.length}個を組み合わせました${failed ? `（${failed}個は読めず）` : ""}`
-    : "読み込み失敗";
-  window.setTimeout(() => (saveStatus.textContent = "保存済み"), 2400);
+    : "読み込み失敗", failed > 0);
 }
 
 // 間取りを、いまの間取りに足す。足した物は新しいIDにし、表示している階の分を選んだ状態にする（そのままドラッグで位置を直せる）

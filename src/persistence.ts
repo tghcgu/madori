@@ -10,8 +10,12 @@ export interface Recovery {
   backupSaved: boolean;
 }
 
-export function readStoredPlan<T>(storage: PlanStorage, key: string, normalize: (data: unknown, recover?: boolean) => T | null): { plan: T | null; recovery: Recovery | null } {
-  const raw = storage.getItem(key);
+export function readStoredPlan<T>(
+  storage: PlanStorage,
+  key: string,
+  normalize: (data: unknown, recover?: boolean) => T | null,
+  raw = storage.getItem(key),
+): { plan: T | null; recovery: Recovery | null } {
   if (raw === null) return { plan: null, recovery: null };
   try {
     const plan = normalize(JSON.parse(raw));

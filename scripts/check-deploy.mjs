@@ -3,14 +3,14 @@
 // 公開中の JavaScript にその番号が出てくれば、そのコミットが公開されている。
 //
 // 使い方:
-//   npm run check:deploy -- develop   … プレビュー https://develop.madori-5yu.pages.dev/
-//   npm run check:deploy -- main      … 本番 https://madori-5yu.pages.dev/ と https://tghcgu.github.io/madori/
+//   npm run check:deploy -- develop   … プレビュー https://develop.madori-quick.pages.dev/
+//   npm run check:deploy -- main      … 本番 https://madori-quick.pages.dev/ と https://tghcgu.github.io/madori/
 //   npm run check:deploy -- main abc1234   … コミットを指定するとき（省略すると、いまの HEAD）
 import { execSync } from 'node:child_process';
 
 const SITES = {
-  develop: ['https://develop.madori-5yu.pages.dev/'],
-  main: ['https://madori-5yu.pages.dev/', 'https://tghcgu.github.io/madori/'],
+  develop: ['https://develop.madori-quick.pages.dev/'],
+  main: ['https://madori-quick.pages.dev/', 'https://tghcgu.github.io/madori/'],
 };
 const target = process.argv[2] ?? 'develop';
 const sites = SITES[target];
@@ -55,4 +55,20 @@ while (done.size < sites.length) {
     process.exit(1);
   }
   await new Promise((resolve) => setTimeout(resolve, WAIT_MS));
+}
+
+// 旧サイトの通常の入口は転送し、旧ドメインに自動保存した間取りは /saved/ で開けるようにする。
+if (target === 'main') {
+  const oldSite = 'https://madori-5yu.pages.dev/';
+  for (const path of ['', 'plan/', '?lang=en']) {
+    const response = await fetch(oldSite + path, { redirect: 'manual', cache: 'no-store' });
+    if (response.status !== 301 || response.headers.get('location') !== SITES.main[0] + path) {
+      throw new Error(`旧URLの転送先を確認してください ${oldSite + path}`);
+    }
+  }
+  const saved = await fetch(oldSite + 'saved/', { redirect: 'manual', cache: 'no-store' });
+  if (saved.status !== 200 || !(await saved.text()).includes('id="exportButton"')) {
+    throw new Error('旧サイトで保存した間取りの取り出し口が開けません');
+  }
+  console.log('旧URLの転送と保存データの取り出し口を確認しました');
 }

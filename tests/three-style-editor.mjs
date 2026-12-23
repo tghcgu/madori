@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 
 // 3Dの絵柄: 一覧から選ぶと3Dの見え方が変わり（線画・設計図・ネオンなどは画面全体に効果をかける）、
 // リアルでは家具・設備の材質が木・布・金属などに分かれて本物らしくなる。選んだ絵柄は再読み込みでも残る
@@ -34,6 +35,20 @@ export async function verifyThreeStyles({ open, plan, output }) {
     assert.deepEqual(values, ['standard', 'real', 'model', 'line', 'mono', 'sepia', 'pencil', 'watercolor', 'sumie', 'anime', 'manga', 'pixel', 'retro', 'blueprint', 'neon', 'horror']);
     assert.equal(await page.locator('#threeStyleSelect').inputValue(), 'standard');
     const standard = await look();
+    // 複数選択した枠は3D画面には残し、書き出したPNGは選択を解除して書き出したときと同じにする
+    const exportPng = async () => {
+      await page.locator('#imageExportButton').click();
+      const download = page.waitForEvent('download');
+      await page.locator('#imageExport3d').click();
+      return readFile(await (await download).path());
+    };
+    await page.keyboard.press('Control+a');
+    const selectedPng = await exportPng();
+    assert.equal(await page.evaluate(() => window.__editorTest.selection().length), 4, 'export keeps the selection');
+    assert.notEqual((await look()).hash, standard.hash, 'the selection boxes remain on screen');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => window.__editorTest.selection().length), 0);
+    assert.ok(selectedPng.equals(await exportPng()), 'the exported PNG does not include selection boxes');
     const seen = new Set([standard.hash]);
     for (const style of values.slice(1)) {
       const result = await choose(style);

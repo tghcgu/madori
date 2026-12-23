@@ -50,7 +50,10 @@ export async function verifySaveFailure({ open, plan }) {
   const page = await open(JSON.stringify(plan([room])));
   try {
     const notice = page.locator('#saveFailNotice');
-    const addFloor = () => page.locator('#floorTabs button[title="上の階を追加"]').click();
+    const addFloor = async () => {
+      await page.locator('#floorTabs button[title="上の階を追加"]').click();
+      await page.waitForFunction(() => !window.__editorTest.saving());
+    };
     await page.locator('button[data-view-mode="plan"]').first().click();
     assert.equal(await notice.isVisible(), false);
     // 間取りの保存だけ、容量いっぱいで失敗させる

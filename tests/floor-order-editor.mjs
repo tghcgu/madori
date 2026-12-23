@@ -184,6 +184,30 @@ export async function verifyFloorOrder({ open }) {
     await page.reload();
     await page.waitForFunction(() => Boolean(window.__editorTest));
     assert.deepEqual(await order(), ['b1', 'f1', 'f2'], 'the order is saved');
+
+    // 隠した書斎だけ残るように、2Dでほかの階を削除する。平屋では表示切替ボタンがなく、隠れたままでは戻せない
+    await page.locator('button[data-view-mode="plan"]').first().click();
+    await frames();
+    for (let i = 0; i < 2; i++) {
+      await list.first().click();
+      page.once('dialog', dialog => dialog.accept());
+      await page.locator('#floorTabs button[title="表示中の階を削除"]').click();
+      if (i === 0) assert.equal(await bounds('study'), null, 'a hidden floor stays hidden while multiple floors remain');
+    }
+    assert.deepEqual(await order(), ['f2']);
+    await page.locator('button[data-view-mode="split"]').first().click();
+    assert.ok(await bounds('study'), 'the last remaining floor is drawn in 3D');
+    await page.keyboard.press('Control+z');
+    await page.locator('#floorVisibility button').filter({ hasText: /^書斎$/ }).click();
+    assert.equal(await bounds('study'), null);
+    await page.keyboard.press('Control+y');
+    assert.ok(await bounds('study'), 'redo cannot leave the only floor hidden');
+
+    // 以前の版で唯一の階を隠したまま保存した場合も、開き直すだけで表示に戻る
+    await page.addInitScript(() => localStorage.setItem('madori-quick-3d-view-state', JSON.stringify({ hiddenFloors: ['f2'] })));
+    await page.reload();
+    await page.waitForFunction(() => Boolean(window.__editorTest));
+    assert.ok(await bounds('study'), 'a stale hidden floor setting cannot hide the only floor after reload');
   } finally {
     await page.context().close();
   }

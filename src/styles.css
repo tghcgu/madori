@@ -329,7 +329,8 @@ select:focus-visible {
   color: #1d4f86;
 }
 
-.edition-note a {
+.edition-note a,
+.news-note a {
   margin-left: 4px;
   color: var(--accent-text);
   font-weight: 700;
@@ -695,10 +696,41 @@ select:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #c8a453;
+  border-radius: 7px;
+  color: #653f0a;
+  background: #fffdf5;
 }
 .recovery-notice button[hidden] { display: none; }
 .recovery-notice svg { width: 16px; height: 16px; }
+
+/* 読み込みなどの結果は、保存状態やスマホでの上部バーの省略に関係なく表示する。 */
+#operationStatus:not(:empty) {
+  position: fixed;
+  z-index: 90;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 9px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent-text);
+  background: var(--panel);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+#operationStatus.is-error:not(:empty) {
+  border-color: #c8a453;
+  background: #fff2bf;
+  color: #653f0a;
+}
 
 .furniture-items button {
   min-height: 32px;
@@ -1631,6 +1663,10 @@ select:focus-visible {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.6;
+}
+
+.previous-plan {
+  color: var(--accent-text);
 }
 
 .about-text p {
@@ -3091,9 +3127,9 @@ html[data-i18n-pending] body {
   font-family: Inter, "Segoe UI", "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif;
 }
 
-/* 日本語以外では、上のバーの文（お知らせ・注意書き）を出さない（ボタンの文字が長くなり、文の入る幅がなくなるため。
-   間取り専用版へは上のバーのボタンから開け、注意書きは「このアプリについて」から読める） */
-:root:not(:lang(ja)) .brand .top-note {
+/* 旧サイトの保存データへの案内は全言語で出し、幅が足りないときは fitTopbar で隠す。
+   間取り専用版と開発中の注意書きは、日本語以外では従来どおり省略する。 */
+:root:not(:lang(ja)) .brand .top-note:not([data-showing="news"]) {
   display: none;
 }
 
@@ -3133,6 +3169,7 @@ html[data-i18n-pending] body {
 
 :root[data-theme="dark"] .edition-note,
 :root[data-theme="dark"] .edition-note a,
+:root[data-theme="dark"] .news-note a,
 :root[data-theme="dark"] .news-note {
   color: var(--accent-text);
 }
